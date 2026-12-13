@@ -102,7 +102,6 @@ export function VehicleBookingModal({
   const [submitting, setSubmitting] = useState(false);
   const submitLockRef = useRef(false);
 
-  const [paymentMethod, setPaymentMethod] = useState<'CARD' | 'LANKAQR' | 'BANK_TRANSFER'>('CARD');
   const [heldBooking, setHeldBooking] = useState<BookingRecord | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<BookingRecord | null>(null);
   const [agreementOpen, setAgreementOpen] = useState(false);
@@ -363,29 +362,6 @@ export function VehicleBookingModal({
     }
   }
 
-  async function handleConfirmPayment() {
-    if (!heldBooking || submitLockRef.current || submitting) return;
-    submitLockRef.current = true;
-    setError(null);
-    setSubmitting(true);
-    try {
-      const confirmed = await api.confirmPayment({
-        bookingId: heldBooking.id,
-        method: paymentMethod,
-      });
-      setConfirmedBooking(confirmed);
-      onBookingCompleted(confirmed);
-    } catch (err) {
-      if (err instanceof ApiClientError) {
-        setError(err.message);
-      } else {
-        setError('Payment verification failed. Your reservation hold remains in My Trips.');
-      }
-    } finally {
-      submitLockRef.current = false;
-      setSubmitting(false);
-    }
-  }
 
   return (
     <div
