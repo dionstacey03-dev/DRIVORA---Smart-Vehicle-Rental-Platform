@@ -1121,7 +1121,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
         const hasOverlap = this.bookings.some(
           (b) =>
             b.vehicleId === v.id &&
-            ['CONFIRMED', 'ACTIVE'].includes(b.status) &&
+            (b.status === 'CONFIRMED' || b.status === 'ACTIVE' || (b.status === 'PENDING_PAYMENT' && Boolean(b.paymentExpiresAt) && new Date(b.paymentExpiresAt).getTime() > Date.now())) &&
             new Date(b.pickupAt).getTime() < params.dropoffAt.getTime() &&
             new Date(b.dropoffAt).getTime() > params.pickupAt.getTime()
         );
