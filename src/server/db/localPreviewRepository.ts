@@ -1121,7 +1121,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
         const hasOverlap = this.bookings.some(
           (b) =>
             b.vehicleId === v.id &&
-            (b.status === 'CONFIRMED' || b.status === 'ACTIVE' || (b.status === 'PENDING_PAYMENT' && Boolean(b.paymentExpiresAt) && new Date(b.paymentExpiresAt).getTime() > Date.now())) &&
+            (b.status === 'CONFIRMED' || b.status === 'ACTIVE' || (b.status === 'PENDING_PAYMENT' && b.paymentExpiresAt != null && new Date(b.paymentExpiresAt).getTime() > Date.now())) &&
             new Date(b.pickupAt).getTime() < params.dropoffAt.getTime() &&
             new Date(b.dropoffAt).getTime() > params.pickupAt.getTime()
         );
@@ -1487,6 +1487,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
           reason: params.reason,
           status: 'PENDING',
           refundRef,
+          processedAt: null,
         });
       }
 
