@@ -18,6 +18,7 @@ import {
   paymentRoutes,
 } from './routes/bookingRoutes.ts';
 import { adminRoutes } from './routes/adminRoutes.ts';
+import { payhereRoutes } from './routes/payhereRoutes.ts';
 import { aiRoutes } from './routes/aiRoutes.ts';
 import { logRoutes } from './routes/logRoutes.ts';
 import {
@@ -193,6 +194,7 @@ app.route('/pricing', pricingRoutes);
 app.route('/reviews', reviewRoutes);
 app.route('/bookings', bookingRoutes);
 app.route('/payments', paymentRoutes);
+app.route('/payments', payhereRoutes);
 app.route('/customers', customerRoutes);
 app.route('/notifications', notificationRoutes);
 app.route('/admin', adminRoutes);
