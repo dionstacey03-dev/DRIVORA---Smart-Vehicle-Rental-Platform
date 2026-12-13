@@ -90,7 +90,7 @@ function assertBookingStatusTransition(
   hasSuccessfulPayment: boolean
 ): void {
   const allowed: Record<BookingStatus, BookingStatus[]> = {
-    PENDING_PAYMENT: ['CANCELLED'],
+    PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED'],
     CONFIRMED: ['ACTIVE', 'CANCELLED'],
     ACTIVE: ['COMPLETED', 'CANCELLED'],
     COMPLETED: [],
@@ -1480,16 +1480,14 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       }
 
       const dep = this.deposits.find((d) => d.bookingId === booking.id);
-      if (dep && ['REQUIRED', 'COLLECTED', 'HELD'].includes(dep.status)) {
-        const releasedAmountLkr = dep.heldAmountLkr;
+      if (dep && dep.status === 'REQUIRED') {
         dep.status = 'RELEASED';
-        dep.heldAmountLkr = 0;
         dep.updatedAt = nowIso;
         dep.events.unshift({
           id: crypto.randomUUID(),
-          action: dep.status,
-          amountLkr: releasedAmountLkr,
-          note: `Booking cancelled; security deposit hold released (${params.reason})`,
+          action: 'RELEASED',
+          amountLkr: 0,
+          note: `Unpaid reservation cancelled; no deposit was collected (${params.reason})`,
           actorUserId: params.actorUserId,
           createdAt: nowIso,
         });
@@ -1513,7 +1511,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
           booking.userId,
           'REFUND_STATUS',
           `Refund Pending · ${booking.bookingCode}`,
-          `Refund ${refundRef} for LKR ${paid.amountLkr.toLocaleString()} has been requested and is awaiting payment-provider processing.`,
+          `Refund ${refundRef} for LKR ${paid.amountLkr.toLocaleString()} is recorded as pending. It has not been sent to the payment provider and requires provider processing.`,
           {
             bookingId: booking.id,
             bookingCode: booking.bookingCode,
