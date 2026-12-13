@@ -128,7 +128,7 @@ curl -s -X POST https://YOUR_DEPLOYMENT_URL/api/pricing/quote \
 ## 8. Verifying Database Persistence & Booking Concurrency
 
 1. **First-Run Admin Claim**: Open the **Admin Console** button in the top navigation bar (or call `POST /api/auth/bootstrap-admin` with `ADMIN_BOOTSTRAP_SECRET`) to create the first verified administrator account (locked automatically once claimed).
-2. **Persistence & Session Revocation Test**: Register a customer account, confirm `POST /api/auth/logout` revokes the token across all endpoints (`/api/auth/me` returns `user: null` even with the old Bearer token), create a booking, confirm payment via `/api/payments/confirm`, and query `SELECT * FROM bookings;` in Neon SQL Editor.
+2. **Persistence & Session Revocation Test**: Register a customer account, confirm `POST /api/auth/logout` revokes the token across all endpoints (`/api/auth/me` returns `user: null` even with the old Bearer token), create a booking and query `SELECT * FROM bookings;` in Neon SQL Editor. Payment confirmation is intentionally disabled until a verified payment-provider callback is integrated; `POST /api/payments/confirm` currently returns `503 PAYMENT_PROVIDER_NOT_CONFIGURED` and must not be used as a payment test.
 3. **Concurrency / Overlap Test**: Issue two simultaneous `POST /api/bookings` requests for the exact same `vehicleId` and overlapping `[pickupAt, dropoffAt)` window:
    - Request A commits inside `prisma.$transaction` and returns `201 Created`.
    - Request B is rejected atomically with `409 Conflict` either by the transactional overlap guard or PostgreSQL `SQLSTATE 23P01` (`bookings_no_overlapping_active_reservations`), leaving zero partially created bookings or orphaned payment rows.
