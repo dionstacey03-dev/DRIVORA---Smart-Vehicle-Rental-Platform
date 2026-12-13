@@ -49,7 +49,7 @@ describe('PayHere integration primitives', () => {
       md5sig: '',
     };
     const secretHash = crypto.createHash('md5').update(secret).digest('hex').toUpperCase();
-    notification.md5sig = require('node:crypto')
+    notification.md5sig = crypto
       .createHash('md5')
       .update(notification.merchant_id + notification.order_id + notification.payhere_amount +
         notification.payhere_currency + notification.status_code + secretHash)
