@@ -264,7 +264,7 @@ export function CustomerPortal({
       const hasRefund = (cancelled.refunds?.length ?? 0) > 0;
       setMessage(
         hasRefund
-          ? `Reservation ${cancelled.bookingCode} cancelled and refund recorded.`
+          ? `Reservation ${cancelled.bookingCode} cancelled. Refund is pending provider processing.`
           : `Reservation ${cancelled.bookingCode} cancelled.`
       );
       await loadPortalData();
