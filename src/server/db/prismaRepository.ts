@@ -8,6 +8,7 @@ import type {
   VehicleFilterParams,
 } from './repository.ts';
 import {
+  AppError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -80,6 +81,26 @@ import {
 } from '../lib/domainHelpers.ts';
 
 const ACTIVE_BOOKING_STATUSES: BookingStatus[] = ['PENDING_PAYMENT', 'CONFIRMED', 'ACTIVE'];
+
+function assertBookingStatusTransition(
+  current: BookingStatus,
+  next: BookingStatus,
+  hasSuccessfulPayment: boolean
+): void {
+  const allowed: Record<BookingStatus, BookingStatus[]> = {
+    PENDING_PAYMENT: ['CANCELLED'],
+    CONFIRMED: ['ACTIVE', 'CANCELLED'],
+    ACTIVE: ['COMPLETED', 'CANCELLED'],
+    COMPLETED: [],
+    CANCELLED: [],
+  };
+  if (!allowed[current].includes(next)) {
+    throw new ConflictError(`Invalid booking status transition: ${current} -> ${next}.`);
+  }
+  if (next === 'CONFIRMED' && !hasSuccessfulPayment) {
+    throw new ConflictError('A booking cannot be confirmed without a verified successful payment.');
+  }
+}
 
 const vehicleInclude = {
   category: true,
@@ -1393,26 +1414,65 @@ export class PrismaRepository implements IDrivoraRepository {
         throw new ValidationError(`Cannot cancel a booking in ${existing.status} state.`);
       }
 
+      const claim = await tx.booking.updateMany({
+        where: { id: existing.id, status: existing.status },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancellationReason: params.reason,
+        },
+      });
+      if (claim.count !== 1) {
+        throw new ConflictError('This reservation was changed by another request. Refresh and try again.');
+      }
+
       let refundRef: string | null = null;
       const succeededPayment = existing.payments.find((p) => p.status === 'SUCCEEDED');
       if (succeededPayment) {
         refundRef = `RFD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-        await tx.payment.update({ where: { id: succeededPayment.id }, data: { status: 'REFUNDED' } });
         await tx.refund.create({
           data: {
             paymentId: succeededPayment.id,
             bookingId: existing.id,
             amountLkr: succeededPayment.amountLkr,
             reason: params.reason,
-            status: 'PROCESSED',
+            status: 'PENDING',
             refundRef,
-            processedAt: new Date(),
           },
         });
       }
 
+      const redemption = await tx.loyaltyTransaction.findUnique({
+        where: { referenceKey: `redeem-booking-${existing.id}` },
+      });
+      if (redemption && redemption.deltaPoints < 0) {
+        const restoreRef = `restore-cancelled-booking-${existing.id}`;
+        const restored = await tx.loyaltyTransaction.findUnique({ where: { referenceKey: restoreRef } });
+        if (!restored) {
+          const account = await tx.loyaltyAccount.findUnique({ where: { userId: existing.userId } });
+          if (account) {
+            const points = Math.abs(redemption.deltaPoints);
+            await tx.loyaltyAccount.update({
+              where: { id: account.id },
+              data: { pointsBalance: account.pointsBalance + points },
+            });
+            await tx.loyaltyTransaction.create({
+              data: {
+                accountId: account.id,
+                userId: existing.userId,
+                deltaPoints: points,
+                reason: `Restored for cancelled reservation ${existing.bookingCode}`,
+                referenceKey: restoreRef,
+                bookingId: existing.id,
+                actorUserId: params.actorUserId,
+              },
+            });
+          }
+        }
+      }
+
       if (existing.depositRecord && ['REQUIRED', 'COLLECTED', 'HELD'].includes(existing.depositRecord.status)) {
-        const nextStatus: DepositStatus = existing.depositRecord.heldAmountLkr > 0 ? 'REFUNDED' : 'RELEASED';
+        const nextStatus: DepositStatus = 'RELEASED';
         const prevEvents = (Array.isArray(existing.depositRecord.eventsJson)
           ? existing.depositRecord.eventsJson
           : []) as unknown[];
@@ -1420,14 +1480,13 @@ export class PrismaRepository implements IDrivoraRepository {
           where: { id: existing.depositRecord.id },
           data: {
             status: nextStatus,
-            refundedAmountLkr: existing.depositRecord.heldAmountLkr,
             heldAmountLkr: 0,
             eventsJson: [
               {
                 id: crypto.randomUUID(),
                 action: nextStatus,
                 amountLkr: existing.depositRecord.heldAmountLkr,
-                note: `Booking cancelled (${params.reason})`,
+                note: `Booking cancelled; security deposit hold released (${params.reason})`,
                 actorUserId: params.actorUserId,
                 createdAt: new Date().toISOString(),
               },
@@ -1444,11 +1503,11 @@ export class PrismaRepository implements IDrivoraRepository {
         });
       }
 
-      const updated = await tx.booking.update({
+      const updated = await tx.booking.findUnique({
         where: { id: existing.id },
-        data: { status: 'CANCELLED', cancelledAt: new Date(), cancellationReason: params.reason },
         include: bookingInclude,
       });
+      if (!updated) throw new NotFoundError('Booking not found after cancellation.');
 
       await tx.notification.create({
         data: {
@@ -1464,14 +1523,14 @@ export class PrismaRepository implements IDrivoraRepository {
           data: {
             userId: existing.userId,
             type: 'REFUND_STATUS',
-            title: `Refund Processed · ${existing.bookingCode}`,
-            message: `Refund ${refundRef} for LKR ${succeededPayment.amountLkr.toLocaleString()} has been marked processed.`,
+            title: `Refund Pending · ${existing.bookingCode}`,
+            message: `Refund ${refundRef} for LKR ${succeededPayment.amountLkr.toLocaleString()} has been requested and is awaiting payment-provider processing.`,
             metadata: {
               bookingId: existing.id,
               bookingCode: existing.bookingCode,
               refundRef,
               amountLkr: succeededPayment.amountLkr,
-              status: 'PROCESSED',
+              status: 'PENDING',
             },
           },
         });
@@ -1496,8 +1555,9 @@ export class PrismaRepository implements IDrivoraRepository {
     status: BookingStatus;
   }): Promise<BookingRecord> {
     const updated = await this.db.$transaction(async (tx) => {
-      const existing = await tx.booking.findUnique({ where: { id: params.bookingId } });
+      const existing = await tx.booking.findUnique({ where: { id: params.bookingId }, include: { payments: true } });
       if (!existing) throw new NotFoundError('Booking not found.');
+      assertBookingStatusTransition(existing.status, params.status, existing.payments.some((payment) => payment.status === 'SUCCEEDED'));
 
       const row = await tx.booking.update({
         where: { id: params.bookingId },
@@ -1538,187 +1598,20 @@ export class PrismaRepository implements IDrivoraRepository {
     return this.listBookingsForUser(userId);
   }
 
-  async confirmPaymentAtomic(params: {
+  async confirmPaymentAtomic(_params: {
     bookingId: string;
     actorUserId: string;
     isAdmin: boolean;
     method: string;
     provider?: string;
   }): Promise<BookingRecord> {
-    const updated = await this.db.$transaction(async (tx) => {
-      const booking = await tx.booking.findUnique({
-        where: { id: params.bookingId },
-        include: { payments: true, vehicle: { include: { partner: true } }, depositRecord: true, delivery: true },
-      });
-      if (!booking) throw new NotFoundError('Booking not found.');
-      if (!params.isAdmin && booking.userId !== params.actorUserId) {
-        throw new ForbiddenError('Not authorized to settle this reservation.');
-      }
-      if (booking.status === 'CANCELLED') throw new ValidationError('Cancelled reservations cannot be paid.');
-      if (booking.payments.some((p) => p.status === 'SUCCEEDED')) {
-        throw new ConflictError('Payment has already been completed for this reservation.');
-      }
-
-      const txRef = `TXN-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-      const pendingPayment = booking.payments.find((p) => p.status === 'PENDING');
-      if (pendingPayment) {
-        await tx.payment.update({
-          where: { id: pendingPayment.id },
-          data: {
-            status: 'SUCCEEDED',
-            method: params.method,
-            provider: params.provider ?? 'PAYHERE_LK',
-            transactionRef: txRef,
-            paidAt: new Date(),
-          },
-        });
-      } else {
-        await tx.payment.create({
-          data: {
-            bookingId: booking.id,
-            provider: params.provider ?? 'PAYHERE_LK',
-            method: params.method,
-            status: 'SUCCEEDED',
-            amountLkr: booking.totalAmountLkr,
-            currency: 'LKR',
-            transactionRef: txRef,
-            paidAt: new Date(),
-          },
-        });
-      }
-
-      if (booking.depositRecord) {
-        const prevEvents = (Array.isArray(booking.depositRecord.eventsJson)
-          ? booking.depositRecord.eventsJson
-          : []) as unknown[];
-        await tx.depositRecord.update({
-          where: { id: booking.depositRecord.id },
-          data: {
-            status: 'HELD',
-            heldAmountLkr: booking.depositRecord.amountLkr,
-            paymentRef: txRef,
-            eventsJson: [
-              {
-                id: crypto.randomUUID(),
-                action: 'HELD',
-                amountLkr: booking.depositRecord.amountLkr,
-                note: `Deposit authorization held upon payment confirmation (${txRef})`,
-                actorUserId: params.actorUserId,
-                createdAt: new Date().toISOString(),
-              },
-              ...prevEvents,
-            ] as Prisma.InputJsonValue,
-          },
-        });
-      }
-
-      if (booking.delivery && booking.delivery.deliveryStatus === 'REQUESTED') {
-        await tx.deliverySchedule.update({
-          where: { id: booking.delivery.id },
-          data: { deliveryStatus: 'CONFIRMED' },
-        });
-      }
-
-      if (booking.vehicle.partner) {
-        const existingPayout = await tx.partnerPayout.findFirst({ where: { bookingId: booking.id } });
-        if (!existingPayout) {
-          const commissionLkr = Math.round(
-            (booking.totalAmountLkr * booking.vehicle.partner.commissionPercent) / 100
-          );
-          await tx.partnerPayout.create({
-            data: {
-              partnerId: booking.vehicle.partner.id,
-              bookingId: booking.id,
-              grossAmountLkr: booking.totalAmountLkr,
-              commissionLkr,
-              netPayoutLkr: Math.max(0, booking.totalAmountLkr - commissionLkr),
-              status: 'PENDING_PROVIDER_CONFIG',
-              notes: 'Awaiting configured automated disbursement bank/gateway settlement provider',
-            },
-          });
-        }
-      }
-
-      const loyaltyCfg = await this.getBusinessConfig<LoyaltyConfig>('loyalty', DEFAULT_BUSINESS_CONFIGS.loyalty);
-      const earnRefKey = `earn-payment-${booking.id}`;
-      const alreadyEarned = await tx.loyaltyTransaction.findUnique({ where: { referenceKey: earnRefKey } });
-      let earnedPoints = 0;
-      if (!alreadyEarned) {
-        const acc =
-          (await tx.loyaltyAccount.findUnique({ where: { userId: booking.userId } })) ??
-          (await tx.loyaltyAccount.create({
-            data: {
-              userId: booking.userId,
-              referralCode: `DRV-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-            },
-          }));
-        const { earnMultiplier } = computeLoyaltyTier(acc.lifetimePoints, loyaltyCfg.tiers);
-        earnedPoints = Math.max(
-          10,
-          Math.round((booking.totalAmountLkr / 1000) * loyaltyCfg.pointsPer1000Lkr * earnMultiplier)
-        );
-        const newLifetime = acc.lifetimePoints + earnedPoints;
-        await tx.loyaltyAccount.update({
-          where: { id: acc.id },
-          data: {
-            pointsBalance: acc.pointsBalance + earnedPoints,
-            lifetimePoints: newLifetime,
-            tier: computeLoyaltyTier(newLifetime, loyaltyCfg.tiers).tier,
-          },
-        });
-        await tx.loyaltyTransaction.create({
-          data: {
-            accountId: acc.id,
-            userId: booking.userId,
-            deltaPoints: earnedPoints,
-            reason: `Earned on booking ${booking.bookingCode}`,
-            referenceKey: earnRefKey,
-            bookingId: booking.id,
-            actorUserId: params.actorUserId,
-          },
-        });
-      }
-
-      const confirmed = await tx.booking.update({
-        where: { id: booking.id },
-        data: { status: 'CONFIRMED' },
-        include: bookingInclude,
-      });
-
-      await tx.notification.createMany({
-        data: [
-          {
-            userId: booking.userId,
-            type: 'PAYMENT_RECEIVED',
-            title: `Payment Received · ${booking.bookingCode}`,
-            message: `LKR ${booking.totalAmountLkr.toLocaleString()} received via ${params.method} (Ref: ${txRef}).${earnedPoints > 0 ? ` Earned ${earnedPoints} DRIVORA Rewards points.` : ''}`,
-            metadata: { bookingId: booking.id, bookingCode: booking.bookingCode, transactionRef: txRef },
-          },
-          {
-            userId: booking.userId,
-            type: 'BOOKING_CONFIRMED',
-            title: `Booking Confirmed · ${booking.bookingCode}`,
-            message: `${booking.vehicle.make} ${booking.vehicle.model} is confirmed for pickup on ${booking.pickupAt.toISOString()}.`,
-            metadata: { bookingId: booking.id, bookingCode: booking.bookingCode },
-          },
-        ],
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorUserId: params.actorUserId,
-          action: 'PAYMENT_CONFIRMED',
-          entityType: 'Booking',
-          entityId: booking.id,
-          details: { transactionRef: txRef, amountLkr: booking.totalAmountLkr },
-        },
-      });
-      return confirmed;
-    });
-    return mapBooking(updated);
+    throw new AppError(
+      503,
+      'PAYMENT_PROVIDER_NOT_CONFIGURED',
+      'Payment settlement requires a verified payment-provider callback. Client-side confirmation is not permitted.'
+    );
   }
 
-  // ==================== Verified Reviews ====================
   async listReviews(vehicleId?: string, includeHidden = false): Promise<ReviewRecord[]> {
     const rows = await this.db.review.findMany({
       where: {
