@@ -172,7 +172,7 @@ function assertBookingStatusTransition(
   hasSuccessfulPayment: boolean
 ): void {
   const allowed: Record<BookingStatus, BookingStatus[]> = {
-    PENDING_PAYMENT: ['CANCELLED'],
+    PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED'],
     CONFIRMED: ['ACTIVE', 'CANCELLED'],
     ACTIVE: ['COMPLETED', 'CANCELLED'],
     COMPLETED: [],
@@ -1563,22 +1563,20 @@ export class PrismaRepository implements IDrivoraRepository {
         }
       }
 
-      if (existing.depositRecord && ['REQUIRED', 'COLLECTED', 'HELD'].includes(existing.depositRecord.status)) {
-        const nextStatus: DepositStatus = 'RELEASED';
+      if (existing.depositRecord?.status === 'REQUIRED') {
         const prevEvents = (Array.isArray(existing.depositRecord.eventsJson)
           ? existing.depositRecord.eventsJson
           : []) as unknown[];
         await tx.depositRecord.update({
           where: { id: existing.depositRecord.id },
           data: {
-            status: nextStatus,
-            heldAmountLkr: 0,
+            status: 'RELEASED',
             eventsJson: [
               {
                 id: crypto.randomUUID(),
-                action: nextStatus,
-                amountLkr: existing.depositRecord.heldAmountLkr,
-                note: `Booking cancelled; security deposit hold released (${params.reason})`,
+                action: 'RELEASED',
+                amountLkr: 0,
+                note: `Unpaid reservation cancelled; no deposit was collected (${params.reason})`,
                 actorUserId: params.actorUserId,
                 createdAt: new Date().toISOString(),
               },
@@ -1616,7 +1614,7 @@ export class PrismaRepository implements IDrivoraRepository {
             userId: existing.userId,
             type: 'REFUND_STATUS',
             title: `Refund Pending · ${existing.bookingCode}`,
-            message: `Refund ${refundRef} for LKR ${succeededPayment.amountLkr.toLocaleString()} has been requested and is awaiting payment-provider processing.`,
+            message: `Refund ${refundRef} for LKR ${succeededPayment.amountLkr.toLocaleString()} is recorded as pending. It has not been sent to the payment provider and requires provider processing.`,
             metadata: {
               bookingId: existing.id,
               bookingCode: existing.bookingCode,
