@@ -68,7 +68,7 @@ payhereRoutes.post('/payhere/checkout', async (c) => {
   if (payment.status === 'FAILED') {
     await db.payment.update({
       where: { id: payment.id },
-      data: { status: 'PENDING', transactionRef: null, paidAt: null, metadata: null },
+      data: { status: 'PENDING', transactionRef: null, paidAt: null, metadata: {} },
     });
   }
 
