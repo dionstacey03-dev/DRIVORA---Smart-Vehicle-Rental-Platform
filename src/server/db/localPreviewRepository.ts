@@ -90,9 +90,9 @@ function assertBookingStatusTransition(
   hasSuccessfulPayment: boolean
 ): void {
   const allowed: Record<BookingStatus, BookingStatus[]> = {
-    PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED'],
-    CONFIRMED: ['ACTIVE', 'CANCELLED'],
-    ACTIVE: ['COMPLETED', 'CANCELLED'],
+    PENDING_PAYMENT: ['CONFIRMED'],
+    CONFIRMED: ['ACTIVE'],
+    ACTIVE: ['COMPLETED'],
     COMPLETED: [],
     CANCELLED: [],
   };
@@ -1220,11 +1220,13 @@ export class LocalPreviewRepository implements IDrivoraRepository {
   }
 
   async listAllBookings(status?: BookingStatus): Promise<BookingRecord[]> {
+    await this.expirePendingPaymentBookings();
     const rows = status ? this.bookings.filter((b) => b.status === status) : this.bookings;
     return rows.map((b) => this.enrichBooking(b));
   }
 
   async getBookingById(id: string): Promise<BookingRecord | null> {
+    await this.expirePendingPaymentBookings();
     const b = this.bookings.find((item) => item.id === id);
     return b ? this.enrichBooking(b) : null;
   }
