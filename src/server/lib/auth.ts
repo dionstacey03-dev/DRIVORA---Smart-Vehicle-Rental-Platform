@@ -7,14 +7,14 @@ let ephemeralFallbackSecret: string | null = null;
 
 function getAuthSecret(): string {
   const envSecret = process.env.AUTHENTICATION_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) {
+  if (envSecret && envSecret.length >= 32) {
     return envSecret;
   }
   if (isProductionRuntime()) {
     throw new AppError(
       503,
       'AUTH_MISCONFIGURED',
-      'AUTHENTICATION_SECRET environment variable (16+ characters) must be configured in production.'
+      'AUTHENTICATION_SECRET environment variable (32+ characters) must be configured in production.'
     );
   }
   if (!ephemeralFallbackSecret) {
