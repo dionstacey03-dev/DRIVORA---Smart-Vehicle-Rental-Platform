@@ -82,6 +82,90 @@ import {
 
 const ACTIVE_BOOKING_STATUSES: BookingStatus[] = ['PENDING_PAYMENT', 'CONFIRMED', 'ACTIVE'];
 
+async function expirePendingPaymentBookings(
+  tx: Prisma.TransactionClient,
+  vehicleId?: string
+): Promise<void> {
+  const now = new Date();
+  const expired = await tx.booking.findMany({
+    where: {
+      status: 'PENDING_PAYMENT',
+      paymentExpiresAt: { lte: now },
+      ...(vehicleId ? { vehicleId } : {}),
+    },
+    select: { id: true, userId: true, bookingCode: true },
+  });
+
+  for (const booking of expired) {
+    const claimed = await tx.booking.updateMany({
+      where: { id: booking.id, status: 'PENDING_PAYMENT', paymentExpiresAt: { lte: now } },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: now,
+        cancellationReason: 'Payment window expired',
+      },
+    });
+    if (claimed.count !== 1) continue;
+
+    const redemption = await tx.loyaltyTransaction.findUnique({
+      where: { referenceKey: `redeem-booking-${booking.id}` },
+    });
+    if (redemption && redemption.deltaPoints < 0) {
+      const restoreRef = `restore-expired-booking-${booking.id}`;
+      const restored = await tx.loyaltyTransaction.findUnique({ where: { referenceKey: restoreRef } });
+      if (!restored) {
+        const account = await tx.loyaltyAccount.findUnique({ where: { userId: booking.userId } });
+        if (account) {
+          const points = Math.abs(redemption.deltaPoints);
+          await tx.loyaltyAccount.update({
+            where: { id: account.id },
+            data: { pointsBalance: account.pointsBalance + points },
+          });
+          await tx.loyaltyTransaction.create({
+            data: {
+              accountId: account.id,
+              userId: booking.userId,
+              deltaPoints: points,
+              reason: `Restored after payment window expired for ${booking.bookingCode}`,
+              referenceKey: restoreRef,
+              bookingId: booking.id,
+              actorUserId: booking.userId,
+            },
+          });
+        }
+      }
+    }
+
+    await tx.depositRecord.updateMany({
+      where: { bookingId: booking.id, status: 'REQUIRED' },
+      data: { status: 'RELEASED' },
+    });
+    await tx.deliverySchedule.updateMany({
+      where: { bookingId: booking.id, deliveryStatus: 'REQUESTED' },
+      data: { deliveryStatus: 'CANCELLED' },
+    });
+    await tx.notification.create({
+      data: {
+        userId: booking.userId,
+        type: 'BOOKING_CANCELLED',
+        title: `Reservation Expired · ${booking.bookingCode}`,
+        message: `Reservation ${booking.bookingCode} expired because payment was not completed within 15 minutes. Any redeemed reward points were restored.`,
+        metadata: { bookingId: booking.id, bookingCode: booking.bookingCode, reason: 'PAYMENT_WINDOW_EXPIRED' },
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorUserId: booking.userId,
+        action: 'BOOKING_PAYMENT_WINDOW_EXPIRED',
+        entityType: 'Booking',
+        entityId: booking.id,
+        details: { reason: 'PAYMENT_WINDOW_EXPIRED' },
+      },
+    });
+  }
+}
+
+
 function assertBookingStatusTransition(
   current: BookingStatus,
   next: BookingStatus,
@@ -275,6 +359,7 @@ function mapBooking(row: any): BookingRecord {
     pickupAt: row.pickupAt.toISOString(),
     dropoffAt: row.dropoffAt.toISOString(),
     status: row.status,
+    paymentExpiresAt: row.paymentExpiresAt ? row.paymentExpiresAt.toISOString() : null,
     driverOption: row.driverOption,
     baseAmountLkr: row.baseAmountLkr,
     extrasAmountLkr: row.extrasAmountLkr,
@@ -1069,6 +1154,7 @@ export class PrismaRepository implements IDrivoraRepository {
     locationCode?: string;
     categorySlug?: string;
   }) {
+    await this.db.$transaction((tx) => expirePendingPaymentBookings(tx));
     const vehicles = await this.listVehicles({
       locationCode: params.locationCode,
       categorySlug: params.categorySlug,
@@ -1081,7 +1167,7 @@ export class PrismaRepository implements IDrivoraRepository {
     const overlapping = await this.db.booking.findMany({
       where: {
         vehicleId: { in: filtered.map((v) => v.id) },
-        status: { in: ACTIVE_BOOKING_STATUSES },
+        status: { in: ['CONFIRMED', 'ACTIVE'] },
         pickupAt: { lt: params.dropoffAt },
         dropoffAt: { gt: params.pickupAt },
       },
@@ -1100,6 +1186,7 @@ export class PrismaRepository implements IDrivoraRepository {
   }
 
   async listBookingsForUser(userId: string): Promise<BookingRecord[]> {
+    await this.db.$transaction((tx) => expirePendingPaymentBookings(tx));
     const rows = await this.db.booking.findMany({
       where: { userId },
       include: bookingInclude,
@@ -1258,6 +1345,7 @@ export class PrismaRepository implements IDrivoraRepository {
               pickupAt: input.pickupAt,
               dropoffAt: input.dropoffAt,
               status: 'PENDING_PAYMENT',
+              paymentExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
               driverOption: input.driverOption,
               baseAmountLkr:
                 quote.baseAmountLkr +
