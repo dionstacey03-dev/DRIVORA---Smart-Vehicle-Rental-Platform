@@ -252,6 +252,7 @@ export interface BookingRecord {
   pickupAt: string;
   dropoffAt: string;
   status: BookingStatus;
+  paymentExpiresAt?: string | null;
   driverOption: DriverOption;
   baseAmountLkr: number;
   extrasAmountLkr: number;
