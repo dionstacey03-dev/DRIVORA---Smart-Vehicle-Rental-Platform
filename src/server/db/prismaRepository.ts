@@ -1167,7 +1167,10 @@ export class PrismaRepository implements IDrivoraRepository {
     const overlapping = await this.db.booking.findMany({
       where: {
         vehicleId: { in: filtered.map((v) => v.id) },
-        status: { in: ['CONFIRMED', 'ACTIVE'] },
+        OR: [
+          { status: { in: ['CONFIRMED', 'ACTIVE'] } },
+          { status: 'PENDING_PAYMENT', paymentExpiresAt: { gt: new Date() } },
+        ],
         pickupAt: { lt: params.dropoffAt },
         dropoffAt: { gt: params.pickupAt },
       },
@@ -1213,6 +1216,7 @@ export class PrismaRepository implements IDrivoraRepository {
     try {
       const booking = await this.db.$transaction(
         async (tx) => {
+          await expirePendingPaymentBookings(tx, input.vehicleId);
           const vehicleRow = await tx.vehicle.findUnique({
             where: { id: input.vehicleId },
             include: vehicleInclude,
