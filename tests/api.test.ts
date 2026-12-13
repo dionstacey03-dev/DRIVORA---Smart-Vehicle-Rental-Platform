@@ -349,35 +349,30 @@ describe('DRIVORA API Production-Readiness Verification Suite', () => {
     });
     assert.equal(rogueCancel.status, 403);
 
-    // Confirm payment atomically
+    // Client-side payment confirmation must not fabricate a successful provider transaction.
     const paid = await apiReq('/api/payments/confirm', {
       method: 'POST',
       token: winnerToken,
       body: { bookingId: winningBooking.id, method: 'CARD' },
     });
-    assert.equal(paid.status, 200);
-    assert.equal(paid.body.data.status, 'CONFIRMED');
-    assert.equal(paid.body.data.payments[0].status, 'SUCCEEDED');
+    assert.equal(paid.status, 503);
+    assert.equal(paid.body.error.code, 'PAYMENT_PROVIDER_NOT_CONFIGURED');
 
-    // Duplicate payment rejected
-    const dupPaid = await apiReq('/api/payments/confirm', {
-      method: 'POST',
-      token: winnerToken,
-      body: { bookingId: winningBooking.id, method: 'CARD' },
-    });
-    assert.equal(dupPaid.status, 409);
+    const stillPending = await apiReq(`/api/bookings/${winningBooking.id}`, { token: winnerToken });
+    assert.equal(stillPending.status, 200);
+    assert.equal(stillPending.body.data.status, 'PENDING_PAYMENT');
+    assert.equal(stillPending.body.data.payments[0].status, 'PENDING');
 
-    // Cancel confirmed & paid booking -> status CANCELLED, payment REFUNDED, refund PROCESSED
+    // Cancelling an unpaid reservation must not invent a refund or successful payment.
     const cancelled = await apiReq(`/api/bookings/${winningBooking.id}/cancel`, {
       method: 'POST',
       token: winnerToken,
-      body: { reason: 'Flight rescheduled' },
+      body: { reason: 'Customer changed travel plans' },
     });
     assert.equal(cancelled.status, 200);
     assert.equal(cancelled.body.data.status, 'CANCELLED');
-    assert.equal(cancelled.body.data.payments[0].status, 'REFUNDED');
-    assert.equal(cancelled.body.data.refunds[0].status, 'PROCESSED');
-    assert.equal(cancelled.body.data.refunds[0].amountLkr, winningBooking.totalAmountLkr);
+    assert.equal(cancelled.body.data.payments[0].status, 'PENDING');
+    assert.equal(cancelled.body.data.refunds.length, 0);
 
     // Cancelled window is immediately available again
     const availAfterCancel = await apiReq(
