@@ -20,14 +20,24 @@ export function computeRentalDays(pickupAt: Date, dropoffAt: Date): number {
   return Math.max(1, Math.ceil(hours / 24));
 }
 
-function countWeekendDays(pickupAt: Date, days: number): number {
+function colomboCalendarDate(date: Date): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return { year: value('year'), month: value('month'), day: value('day') };
+}
+
+export function countWeekendDays(pickupAt: Date, days: number): number {
   let weekendCount = 0;
-  const cursor = new Date(pickupAt.getTime());
+  const { year, month, day } = colomboCalendarDate(pickupAt);
+  const cursor = new Date(Date.UTC(year, month - 1, day));
   for (let i = 0; i < days; i++) {
-    const day = cursor.getUTCDay();
-    if (day === 0 || day === 6) {
-      weekendCount++;
-    }
+    const weekday = cursor.getUTCDay();
+    if (weekday === 0 || weekday === 6) weekendCount++;
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return weekendCount;
@@ -37,7 +47,8 @@ function overlapsHolidayDate(pickupAt: Date, dropoffAt: Date, holidayIso: string
   if (!holidayIso) return false;
   const holiday = new Date(holidayIso);
   if (Number.isNaN(holiday.getTime())) return false;
-  const start = new Date(holiday.toISOString().slice(0, 10) + 'T00:00:00Z').getTime();
+  const { year, month, day } = colomboCalendarDate(holiday);
+  const start = Date.UTC(year, month - 1, day) - 5.5 * 60 * 60 * 1000;
   const end = start + 86400000;
   return pickupAt.getTime() < end && dropoffAt.getTime() > start;
 }
@@ -123,7 +134,7 @@ export function calculateAuthoritativeQuote(params: {
         !r.promoCode &&
         days >= r.minDays &&
         (r.categoryId === null || r.categoryId === vehicle.categoryId) &&
-        (!r.locationId || !pickupLocationId || r.locationId === pickupLocationId) &&
+        (!r.locationId || r.locationId === pickupLocationId) &&
         isRuleWithinWindow(r, pickupAt) &&
         (!r.holidayDate || overlapsHolidayDate(pickupAt, dropoffAt, r.holidayDate))
     )
@@ -148,7 +159,9 @@ export function calculateAuthoritativeQuote(params: {
           r.promoCode?.trim().toUpperCase() === normalizedPromo &&
           days >= r.minDays &&
           (r.categoryId === null || r.categoryId === vehicle.categoryId) &&
-          isRuleWithinWindow(r, pickupAt)
+          (!r.locationId || r.locationId === pickupLocationId) &&
+          isRuleWithinWindow(r, pickupAt) &&
+          (!r.holidayDate || overlapsHolidayDate(pickupAt, dropoffAt, r.holidayDate))
       ) ?? null
     : null;
 
