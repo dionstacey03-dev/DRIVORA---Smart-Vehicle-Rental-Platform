@@ -1,7 +1,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import app from '../src/server/app.ts';
-import { resetRepositoryCacheForTest } from '../src/server/db/repository.ts';
+import { getRepository, resetRepositoryCacheForTest } from '../src/server/db/repository.ts';
 import { buildBookingTimeline } from '../src/lib/bookingTimeline.ts';
 import { getBookingStatusBadgeClasses } from '../src/components/BookingStatusBadge.tsx';
 import { generateRentalAgreement } from '../src/lib/rentalAgreementHtml.ts';
@@ -35,6 +35,25 @@ async function apiReq(
   const data = await res.json();
   return { status: res.status, body: data };
 }
+
+async function simulateVerifiedPaymentForTest(
+  bookingId: string,
+  token: string,
+  method: 'CARD' | 'LANKAQR' | 'BANK_TRANSFER' = 'CARD'
+) {
+  const session = await apiReq('/api/auth/me', { token });
+  assert.equal(session.status, 200);
+  const repo = getRepository();
+  const data = await repo.confirmPaymentAtomic({
+    bookingId,
+    actorUserId: session.body.data.user.id,
+    isAdmin: session.body.data.user.role === 'ADMIN',
+    method,
+    provider: 'TEST_SIMULATOR',
+  });
+  return { status: 200, body: { data } };
+}
+
 
 function makeSampleBooking(overrides: Partial<BookingRecord> = {}): BookingRecord {
   const now = new Date('2026-12-05T09:00:00.000Z');
@@ -188,11 +207,7 @@ describe('DRIVORA Customer Experience & Operations Upgrade Suite', () => {
     });
     assert.equal(bk1.status, 201);
 
-    const paid1 = await apiReq('/api/payments/confirm', {
-      method: 'POST',
-      token: custToken,
-      body: { bookingId: bk1.body.data.id, method: 'LANKAQR' },
-    });
+    const paid1 = await simulateVerifiedPaymentForTest(bk1.body.data.id, custToken, 'LANKAQR');
     assert.equal(paid1.status, 200);
 
     // Fetch notifications -> should sync PICKUP_REMINDER once idempotently
@@ -235,11 +250,7 @@ describe('DRIVORA Customer Experience & Operations Upgrade Suite', () => {
     });
     assert.equal(bk2.status, 201);
 
-    await apiReq('/api/payments/confirm', {
-      method: 'POST',
-      token: custToken,
-      body: { bookingId: bk2.body.data.id, method: 'CARD' },
-    });
+    await simulateVerifiedPaymentForTest(bk2.body.data.id, custToken, 'CARD');
     const started2 = await apiReq(`/api/admin/bookings/${bk2.body.data.id}/status`, {
       method: 'PATCH',
       token: adminToken,
