@@ -76,6 +76,12 @@ export async function uploadAssetToBlob(params: {
     throw new ValidationError('Invalid base64 file encoding.');
   }
 
+  // Reject oversized encoded input before allocating the decoded buffer.
+  const maxBase64Length = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4;
+  if (cleanBase64.length > maxBase64Length) {
+    throw new ValidationError('File payload must be between 1 byte and 5 MB.');
+  }
+
   const buffer = Buffer.from(cleanBase64, 'base64');
   if (buffer.byteLength === 0 || buffer.byteLength > MAX_UPLOAD_BYTES) {
     throw new ValidationError('File payload must be between 1 byte and 5 MB.');
