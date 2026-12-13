@@ -172,9 +172,9 @@ function assertBookingStatusTransition(
   hasSuccessfulPayment: boolean
 ): void {
   const allowed: Record<BookingStatus, BookingStatus[]> = {
-    PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED'],
-    CONFIRMED: ['ACTIVE', 'CANCELLED'],
-    ACTIVE: ['COMPLETED', 'CANCELLED'],
+    PENDING_PAYMENT: ['CONFIRMED'],
+    CONFIRMED: ['ACTIVE'],
+    ACTIVE: ['COMPLETED'],
     COMPLETED: [],
     CANCELLED: [],
   };
@@ -1199,6 +1199,7 @@ export class PrismaRepository implements IDrivoraRepository {
   }
 
   async listAllBookings(status?: BookingStatus): Promise<BookingRecord[]> {
+    await this.db.$transaction((tx) => expirePendingPaymentBookings(tx));
     const rows = await this.db.booking.findMany({
       where: status ? { status } : undefined,
       include: bookingInclude,
@@ -1208,6 +1209,7 @@ export class PrismaRepository implements IDrivoraRepository {
   }
 
   async getBookingById(id: string): Promise<BookingRecord | null> {
+    await this.db.$transaction((tx) => expirePendingPaymentBookings(tx));
     const row = await this.db.booking.findUnique({ where: { id }, include: bookingInclude });
     return row ? mapBooking(row) : null;
   }
