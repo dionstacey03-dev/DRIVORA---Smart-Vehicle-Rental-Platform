@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { getPrismaClient } from '../db/client.ts';
+import { getPrismaClient, isDatabaseConfigured } from '../db/client.ts';
 import { requireAuth } from '../lib/auth.ts';
 import {
   createPayHereCheckoutHash,
@@ -14,6 +14,13 @@ import {
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../types.ts';
 
 export const payhereRoutes = new Hono();
+
+function requirePayHereDatabase() {
+  if (!isDatabaseConfigured()) {
+    throw new AppError(503, 'DATABASE_NOT_CONFIGURED', 'PayHere requires the production PostgreSQL repository.');
+  }
+  return getPrismaClient();
+}
 
 const checkoutSchema = z.object({ bookingId: z.string().uuid() });
 
@@ -29,7 +36,7 @@ payhereRoutes.post('/payhere/checkout', async (c) => {
     throw new AppError(503, 'PAYHERE_NOT_CONFIGURED', 'PayHere checkout is not configured for this environment.');
   }
 
-  const db = getPrismaClient();
+  const db = requirePayHereDatabase();
   const booking = await db.booking.findUnique({
     where: { id: parsed.data.bookingId },
     include: {
