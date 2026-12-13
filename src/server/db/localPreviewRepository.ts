@@ -1132,6 +1132,40 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       });
   }
 
+  private restoreRedeemedLoyaltyPoints(params: {
+    bookingId: string;
+    userId: string;
+    bookingCode: string;
+    actorUserId: string;
+    reason: string;
+    referencePrefix: 'restore-cancelled-booking' | 'restore-expired-booking';
+  }): void {
+    const redemption = this.loyaltyTransactions.find(
+      (transaction) => transaction.referenceKey === `redeem-booking-${params.bookingId}`
+    );
+    const referenceKey = `${params.referencePrefix}-${params.bookingId}`;
+    if (!redemption || redemption.deltaPoints >= 0) return;
+    if (this.loyaltyTransactions.some((transaction) => transaction.referenceKey === referenceKey)) return;
+
+    const account = this.loyaltyAccounts.get(params.userId);
+    if (!account) return;
+    const points = Math.abs(redemption.deltaPoints);
+    account.pointsBalance += points;
+    account.updatedAt = new Date().toISOString();
+    // Restoring a redemption restores spendable balance only; it must not inflate lifetime-earned points.
+    this.loyaltyTransactions.unshift({
+      id: crypto.randomUUID(),
+      accountId: account.id,
+      userId: params.userId,
+      deltaPoints: points,
+      reason: params.reason,
+      referenceKey,
+      bookingId: params.bookingId,
+      actorUserId: params.actorUserId,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
   private async expirePendingPaymentBookings(now = new Date()): Promise<void> {
     for (const booking of this.bookings) {
       if (
@@ -1145,19 +1179,14 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       booking.cancellationReason = 'Payment window expired';
       booking.updatedAt = now.toISOString();
 
-      const redemption = this.loyaltyTransactions.find(
-        (transaction) => transaction.referenceKey === `redeem-booking-${booking.id}`
-      );
-      if (redemption && redemption.deltaPoints < 0) {
-        await this.adjustLoyaltyPoints({
-          userId: booking.userId,
-          actorUserId: booking.userId,
-          deltaPoints: Math.abs(redemption.deltaPoints),
-          reason: `Restored after payment window expired for ${booking.bookingCode}`,
-          referenceKey: `restore-expired-booking-${booking.id}`,
-          bookingId: booking.id,
-        });
-      }
+      this.restoreRedeemedLoyaltyPoints({
+        bookingId: booking.id,
+        userId: booking.userId,
+        bookingCode: booking.bookingCode,
+        actorUserId: booking.userId,
+        reason: `Restored after payment window expired for ${booking.bookingCode}`,
+        referencePrefix: 'restore-expired-booking',
+      });
 
       const deposit = this.deposits.find((item) => item.bookingId === booking.id);
       if (deposit && deposit.status === 'REQUIRED') deposit.status = 'RELEASED';
@@ -1465,19 +1494,14 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       booking.cancellationReason = params.reason;
       booking.updatedAt = nowIso;
 
-      const redemption = this.loyaltyTransactions.find(
-        (transaction) => transaction.referenceKey === `redeem-booking-${booking.id}`
-      );
-      if (redemption && redemption.deltaPoints < 0) {
-        await this.adjustLoyaltyPoints({
-          userId: booking.userId,
-          actorUserId: params.actorUserId,
-          deltaPoints: Math.abs(redemption.deltaPoints),
-          reason: `Restored for cancelled reservation ${booking.bookingCode}`,
-          referenceKey: `restore-cancelled-booking-${booking.id}`,
-          bookingId: booking.id,
-        });
-      }
+      this.restoreRedeemedLoyaltyPoints({
+        bookingId: booking.id,
+        userId: booking.userId,
+        bookingCode: booking.bookingCode,
+        actorUserId: params.actorUserId,
+        reason: `Restored for cancelled reservation ${booking.bookingCode}`,
+        referencePrefix: 'restore-cancelled-booking',
+      });
 
       const dep = this.deposits.find((d) => d.bookingId === booking.id);
       if (dep && dep.status === 'REQUIRED') {
