@@ -253,22 +253,6 @@ export function CustomerPortal({
     );
   }
 
-  async function handleConfirmPayment(bookingId: string) {
-    if (busyBookingId) return;
-    setBusyBookingId(bookingId);
-    setError(null);
-    setMessage(null);
-    try {
-      const updated = await api.confirmPayment({ bookingId, method: 'CARD' });
-      setMessage(`Payment confirmed and ${updated.bookingCode} locked.`);
-      setExpandedBookingId(updated.id);
-      await loadPortalData();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Failed to confirm payment.');
-    } finally {
-      setBusyBookingId(null);
-    }
-  }
 
   async function handleCancelBooking(bookingId: string) {
     if (busyBookingId) return;
@@ -606,14 +590,9 @@ export function CustomerPortal({
 
                         <div className="flex flex-wrap gap-2">
                           {bk.status === 'PENDING_PAYMENT' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleConfirmPayment(bk.id)}
-                              className="min-h-[40px] rounded-lg bg-[#0F5E4D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0A4538] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              {isBusy ? 'Processing...' : 'Pay & Confirm'}
-                            </button>
+                            <span className="max-w-[220px] text-[11px] leading-4 text-amber-700 dark:text-amber-300">
+                              Payment integration unavailable · Not confirmed
+                            </span>
                           )}
 
                           <button
