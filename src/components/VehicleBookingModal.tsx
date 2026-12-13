@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiClientError } from '../lib/api.ts';
+import { submitPayHereCheckout } from '../lib/payhereCheckout.ts';
 import {
   TIME_SLOTS_30M,
   combineLocalDateAndTime,
@@ -362,6 +363,19 @@ export function VehicleBookingModal({
     }
   }
 
+  async function handlePayHereCheckout() {
+    if (!heldBooking || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const checkout = await api.createPayHereCheckout(heldBooking.id);
+      submitPayHereCheckout(checkout);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to start secure PayHere checkout.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <div
@@ -415,7 +429,7 @@ export function VehicleBookingModal({
                       Reservation pending · Not confirmed
                     </p>
                     <h3 className="mt-1 font-display text-lg font-bold text-[#111315] dark:text-[#F3F4F2]">
-                      Payment is temporarily unavailable
+                      Complete your secure payment
                     </h3>
                     <p className="mt-1 text-xs text-[#525860] dark:text-[#A3AAB2]">
                       Booking {heldBooking.bookingCode} has not been paid or confirmed. DRIVORA will not mark a reservation as paid until the payment provider verifies the transaction.
@@ -426,7 +440,7 @@ export function VehicleBookingModal({
                     role="status"
                     className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
                   >
-                    Payment settlement is disabled until a signed provider callback can be verified. Do not transfer money manually or treat this pending reservation as confirmed.
+                    Your reservation is held for a limited time. Complete payment on PayHere; DRIVORA confirms the booking only after verifying PayHere’s server notification.
                   </div>
 
 
@@ -442,6 +456,14 @@ export function VehicleBookingModal({
                   )}
 
                   <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handlePayHereCheckout}
+                      className="w-full min-h-[48px] rounded-lg bg-[#0F5E4D] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0A4538] disabled:opacity-50"
+                    >
+                      {submitting ? 'Opening PayHere...' : 'Pay securely with PayHere'}
+                    </button>
                     <button
                       type="button"
                       disabled={submitting}
