@@ -1430,13 +1430,14 @@ export class LocalPreviewRepository implements IDrivoraRepository {
 
       const dep = this.deposits.find((d) => d.bookingId === booking.id);
       if (dep && ['REQUIRED', 'COLLECTED', 'HELD'].includes(dep.status)) {
+        const releasedAmountLkr = dep.heldAmountLkr;
         dep.status = 'RELEASED';
         dep.heldAmountLkr = 0;
         dep.updatedAt = nowIso;
         dep.events.unshift({
           id: crypto.randomUUID(),
           action: dep.status,
-          amountLkr: dep.refundedAmountLkr,
+          amountLkr: releasedAmountLkr,
           note: `Booking cancelled; security deposit hold released (${params.reason})`,
           actorUserId: params.actorUserId,
           createdAt: nowIso,
