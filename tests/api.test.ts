@@ -322,6 +322,8 @@ describe('DRIVORA API Production-Readiness Verification Suite', () => {
     const winnerToken = winningBooking.userId === custA.body.data.user.id ? tokenA : tokenB;
     const otherToken = winnerToken === tokenA ? tokenB : tokenA;
     assert.ok(winningBooking.totalAmountLkr > 1000, 'Server must ignore client-supplied price');
+    assert.ok(Date.parse(winningBooking.paymentExpiresAt) > Date.now(), 'Unpaid reservation must have a future payment expiry.');
+    assert.ok(Date.parse(winningBooking.paymentExpiresAt) <= Date.now() + 16 * 60 * 1000, 'Payment hold must expire within 15 minutes.');
 
     // Half-open interval [pickupAt, dropoffAt): booking starting at exact dropoffAt succeeds!
     const backToBack = await apiReq('/api/bookings', {
