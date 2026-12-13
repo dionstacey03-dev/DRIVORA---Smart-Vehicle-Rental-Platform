@@ -256,6 +256,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  createPayHereCheckout: (bookingId: string) =>
+    request<{ action: string; fields: Record<string, string> }>('/api/payments/payhere/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ bookingId }),
+    }),
 
   // Customer Profile, Multi-Doc KYC & Verification
   getCustomerProfile: () => request<CustomerProfileRecord | null>('/api/customers/profile'),
