@@ -1,0 +1,6 @@
+{
+  "name": "DRIVORA",
+  "description": "Smart vehicle rental platform across Sri Lanka with atomic PostgreSQL reservations, LKR pricing, and Gemini AI fleet concierge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

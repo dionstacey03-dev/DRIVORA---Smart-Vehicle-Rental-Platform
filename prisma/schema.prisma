@@ -1,0 +1,934 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  PARTNER
+  ADMIN
+}
+
+enum KycStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+  EXPIRED
+  REQUIRES_ADDITIONAL_DOCUMENTS
+}
+
+enum TransmissionType {
+  AUTOMATIC
+  MANUAL
+}
+
+enum FuelType {
+  PETROL
+  DIESEL
+  HYBRID
+  ELECTRIC
+}
+
+enum VehicleStatus {
+  AVAILABLE
+  MAINTENANCE
+  RETIRED
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum DriverOption {
+  SELF_DRIVE
+  WITH_CHAUFFEUR
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+enum MaintenanceStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum InspectionType {
+  PICKUP
+  RETURN
+}
+
+enum HandoverPhase {
+  PICKUP
+  RETURN
+}
+
+enum IncidentCategory {
+  ACCIDENT
+  BREAKDOWN
+  FLAT_TYRE
+  MECHANICAL
+  DAMAGE
+  LOST_KEYS
+  THEFT
+  OTHER
+}
+
+enum IncidentStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum AssistanceStatus {
+  REQUESTED
+  DISPATCH_PENDING
+  ASSISTED
+  RESOLVED
+  CANCELLED
+}
+
+enum DeliveryLocationType {
+  HUB
+  AIRPORT_BIA
+  HOTEL
+  TOURIST_SPOT
+  CUSTOM_ADDRESS
+}
+
+enum DeliveryStatus {
+  REQUESTED
+  CONFIRMED
+  PREPARING
+  DISPATCHED
+  ARRIVED
+  DELIVERED
+  COLLECTED
+  CANCELLED
+}
+
+enum LoyaltyTier {
+  MEMBER
+  PLUS
+  PREMIUM
+  ELITE
+}
+
+enum ComplianceDocType {
+  INSURANCE
+  REVENUE_LICENCE
+  EMISSION_CERT
+  REGISTRATION
+  PARTNER_AGREEMENT
+  OTHER
+}
+
+enum ComplianceStatus {
+  VALID
+  EXPIRING_SOON
+  EXPIRED
+  PENDING_VERIFICATION
+}
+
+enum DepositStatus {
+  REQUIRED
+  COLLECTED
+  HELD
+  RELEASED
+  REFUNDED
+  PARTIALLY_REFUNDED
+  DEDUCTED
+  DISPUTED
+  RECONCILED
+}
+
+enum TrafficFineStatus {
+  RECORDED
+  UNDER_REVIEW
+  CUSTOMER_NOTIFIED
+  PAYMENT_PENDING
+  PAID
+  DISPUTED
+  RESOLVED
+}
+
+enum PartnerApprovalStatus {
+  PENDING_REVIEW
+  APPROVED
+  SUSPENDED
+  REJECTED
+}
+
+enum PayoutStatus {
+  PENDING_PROVIDER_CONFIG
+  SCHEDULED
+  PAID
+  ON_HOLD
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  fullName     String    @map("full_name")
+  phone        String?
+  role         UserRole  @default(CUSTOMER)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  customerProfile    CustomerProfile?
+  adminProfile       AdminProfile?
+  partnerProfile     VehiclePartner?
+  bookings           Booking[]
+  reviews            Review[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  sessions           UserSession[]
+  loyaltyAccount     LoyaltyAccount?
+  savedItineraries   SavedItinerary[]
+  roadsideRequests   RoadsideAssistanceRequest[]
+  incidentsReported  IncidentReport[]
+
+  @@map("users")
+}
+
+model UserSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  jti       String    @unique
+  userId    String    @map("user_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model CustomerProfile {
+  id                      String    @id @default(uuid()) @db.Uuid
+  userId                  String    @unique @map("user_id") @db.Uuid
+  nationalityType         String    @default("SRI_LANKAN") @map("nationality_type")
+  nicOrPassport           String?   @map("nic_or_passport")
+  driverLicenseNo         String?   @map("driver_license_no")
+  licenseExpiry           DateTime? @map("license_expiry") @db.Timestamptz
+  address                 String?
+  city                    String?
+  emergencyContact        String?   @map("emergency_contact")
+  kycStatus               KycStatus @default(UNVERIFIED) @map("kyc_status")
+  licenseDocKey           String?   @map("license_doc_key")
+  licenseDocContentType   String?   @map("license_doc_content_type")
+  nicDocKey               String?   @map("nic_doc_key")
+  nicDocContentType       String?   @map("nic_doc_content_type")
+  passportDocKey          String?   @map("passport_doc_key")
+  passportDocContentType  String?   @map("passport_doc_content_type")
+  kycStaffNotes           String?   @map("kyc_staff_notes")
+  kycReviewedAt           DateTime? @map("kyc_reviewed_at") @db.Timestamptz
+  additionalDriversJson   Json?     @map("additional_drivers_json")
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("customer_profiles")
+}
+
+model AdminProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  department   String   @default("Fleet Operations")
+  employeeCode String   @unique @map("employee_code")
+  permissions  String[] @default(["FLEET_MANAGE", "BOOKING_MANAGE", "MAINTENANCE_MANAGE"])
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("admin_profiles")
+}
+
+model VehiclePartner {
+  id                 String                @id @default(uuid()) @db.Uuid
+  userId             String                @unique @map("user_id") @db.Uuid
+  businessName       String                @map("business_name")
+  contactPhone       String                @map("contact_phone")
+  bankAccountSummary String?               @map("bank_account_summary")
+  approvalStatus     PartnerApprovalStatus @default(PENDING_REVIEW) @map("approval_status")
+  commissionPercent  Int                   @default(15) @map("commission_percent")
+  approvedByUserId   String?               @map("approved_by_user_id") @db.Uuid
+  approvedAt         DateTime?             @map("approved_at") @db.Timestamptz
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vehicles Vehicle[]
+  payouts  PartnerPayout[]
+
+  @@index([approvalStatus])
+  @@map("vehicle_partners")
+}
+
+model VehicleCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  slug        String   @unique
+  name        String
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  vehicles     Vehicle[]
+  pricingRules PricingRule[]
+
+  @@map("vehicle_categories")
+}
+
+model Location {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique
+  name         String
+  city         String
+  district     String
+  address      String
+  lat          Float
+  lng          Float
+  openingHours String   @default("06:00 - 22:00") @map("opening_hours")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  vehicles        Vehicle[]
+  pickupBookings  Booking[]     @relation("PickupLocation")
+  dropoffBookings Booking[]     @relation("DropoffLocation")
+  pricingRules    PricingRule[]
+
+  @@map("locations")
+}
+
+model Vehicle {
+  id                 String           @id @default(uuid()) @db.Uuid
+  plateNumber        String           @unique @map("plate_number")
+  vin                String           @unique
+  make               String
+  model              String
+  year               Int
+  transmission       TransmissionType
+  fuelType           FuelType         @map("fuel_type")
+  seats              Int
+  luggageCapacity    Int              @default(3) @map("luggage_capacity")
+  dailyRateLkr       Int              @map("daily_rate_lkr")
+  securityDepositLkr Int              @map("security_deposit_lkr")
+  mileageKm          Int              @default(0) @map("mileage_km")
+  status             VehicleStatus    @default(AVAILABLE)
+  categoryId         String           @map("category_id") @db.Uuid
+  locationId         String           @map("location_id") @db.Uuid
+  partnerId          String?          @map("partner_id") @db.Uuid
+  isAdminBlocked     Boolean          @default(false) @map("is_admin_blocked")
+  blockReason        String?          @map("block_reason")
+  features           String[]         @default([])
+  description        String
+  isFeatured         Boolean          @default(false) @map("is_featured")
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  category           VehicleCategory      @relation(fields: [categoryId], references: [id])
+  location           Location             @relation(fields: [locationId], references: [id])
+  partner            VehiclePartner?      @relation(fields: [partnerId], references: [id], onDelete: SetNull)
+  images             VehicleImage[]
+  documents          VehicleDocument[]
+  complianceDocs     ComplianceDocument[]
+  bookings           Booking[]
+  reviews            Review[]
+  maintenanceRecords MaintenanceRecord[]
+  inspections        VehicleInspection[]
+  incidents          IncidentReport[]
+  trafficFines       TrafficFine[]
+
+  @@index([categoryId])
+  @@index([locationId])
+  @@index([partnerId])
+  @@index([status])
+  @@map("vehicles")
+}
+
+model VehicleImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  vehicleId String   @map("vehicle_id") @db.Uuid
+  url       String
+  blobKey   String?  @map("blob_key")
+  altText   String   @map("alt_text")
+  isPrimary Boolean  @default(false) @map("is_primary")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId])
+  @@map("vehicle_images")
+}
+
+model VehicleDocument {
+  id        String    @id @default(uuid()) @db.Uuid
+  vehicleId String    @map("vehicle_id") @db.Uuid
+  docType   String    @map("doc_type")
+  title     String
+  blobKey   String    @map("blob_key")
+  isPrivate Boolean   @default(true) @map("is_private")
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId])
+  @@map("vehicle_documents")
+}
+
+model ComplianceDocument {
+  id               String            @id @default(uuid()) @db.Uuid
+  vehicleId        String            @map("vehicle_id") @db.Uuid
+  docType          ComplianceDocType @map("doc_type")
+  title            String
+  referenceNumber  String?           @map("reference_number")
+  blobKey          String?           @map("blob_key")
+  contentType      String?           @map("content_type")
+  issuedAt         DateTime?         @map("issued_at") @db.Timestamptz
+  expiresAt        DateTime          @map("expires_at") @db.Timestamptz
+  status           ComplianceStatus  @default(VALID)
+  verifiedByUserId String?           @map("verified_by_user_id") @db.Uuid
+  verifiedAt       DateTime?         @map("verified_at") @db.Timestamptz
+  renewalNotes     String?           @map("renewal_notes")
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, status])
+  @@index([expiresAt])
+  @@map("compliance_documents")
+}
+
+model Booking {
+  id                    String        @id @default(uuid()) @db.Uuid
+  bookingCode           String        @unique @map("booking_code")
+  userId                String        @map("user_id") @db.Uuid
+  vehicleId             String        @map("vehicle_id") @db.Uuid
+  pickupLocationId      String        @map("pickup_location_id") @db.Uuid
+  dropoffLocationId     String        @map("dropoff_location_id") @db.Uuid
+  pickupAt              DateTime      @map("pickup_at") @db.Timestamptz
+  dropoffAt             DateTime      @map("dropoff_at") @db.Timestamptz
+  status                BookingStatus @default(PENDING_PAYMENT)
+  driverOption          DriverOption  @default(SELF_DRIVE) @map("driver_option")
+  baseAmountLkr         Int           @map("base_amount_lkr")
+  extrasAmountLkr       Int           @default(0) @map("extras_amount_lkr")
+  discountAmountLkr     Int           @default(0) @map("discount_amount_lkr")
+  taxAmountLkr          Int           @default(0) @map("tax_amount_lkr")
+  totalAmountLkr        Int           @map("total_amount_lkr")
+  depositAmountLkr      Int           @map("deposit_amount_lkr")
+  promoCode             String?       @map("promo_code")
+  loyaltyPointsRedeemed Int           @default(0) @map("loyalty_points_redeemed")
+  loyaltyDiscountLkr    Int           @default(0) @map("loyalty_discount_lkr")
+  deliveryFeeLkr        Int           @default(0) @map("delivery_fee_lkr")
+  insuranceOptionCode   String?       @map("insurance_option_code")
+  insuranceAmountLkr    Int           @default(0) @map("insurance_amount_lkr")
+  currency              String        @default("LKR")
+  notes                 String?
+  cancelledAt           DateTime?     @map("cancelled_at") @db.Timestamptz
+  cancellationReason    String?       @map("cancellation_reason")
+  handoverCompletedAt   DateTime?     @map("handover_completed_at") @db.Timestamptz
+  returnedAt            DateTime?     @map("returned_at") @db.Timestamptz
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  user             User                        @relation(fields: [userId], references: [id])
+  vehicle          Vehicle                     @relation(fields: [vehicleId], references: [id])
+  pickupLocation   Location                    @relation("PickupLocation", fields: [pickupLocationId], references: [id])
+  dropoffLocation  Location                    @relation("DropoffLocation", fields: [dropoffLocationId], references: [id])
+  extras           BookingExtra[]
+  payments         Payment[]
+  refunds          Refund[]
+  review           Review?
+  inspections      VehicleInspection[]
+  handovers        HandoverRecord[]
+  incidents        IncidentReport[]
+  roadsideRequests RoadsideAssistanceRequest[]
+  delivery         DeliverySchedule?
+  depositRecord    DepositRecord?
+  trafficFines     TrafficFine[]
+  partnerPayouts   PartnerPayout[]
+
+  @@index([userId])
+  @@index([vehicleId, pickupAt, dropoffAt])
+  @@index([status])
+  @@map("bookings")
+}
+
+model Extra {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique
+  name           String
+  description    String?
+  pricePerDayLkr Int      @map("price_per_day_lkr")
+  isFlatFee      Boolean  @default(false) @map("is_flat_fee")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  bookingExtras BookingExtra[]
+
+  @@map("extras")
+}
+
+model BookingExtra {
+  id            String   @id @default(uuid()) @db.Uuid
+  bookingId     String   @map("booking_id") @db.Uuid
+  extraId       String   @map("extra_id") @db.Uuid
+  quantity      Int      @default(1)
+  unitPriceLkr  Int      @map("unit_price_lkr")
+  totalPriceLkr Int      @map("total_price_lkr")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  extra   Extra   @relation(fields: [extraId], references: [id])
+
+  @@unique([bookingId, extraId])
+  @@map("booking_extras")
+}
+
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  bookingId      String        @map("booking_id") @db.Uuid
+  provider       String        @default("PAYHERE_LK")
+  method         String        @default("CARD")
+  status         PaymentStatus @default(PENDING)
+  amountLkr      Int           @map("amount_lkr")
+  currency       String        @default("LKR")
+  transactionRef String?       @unique @map("transaction_ref")
+  paidAt         DateTime?     @map("paid_at") @db.Timestamptz
+  metadata       Json?
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  refunds Refund[]
+
+  @@index([bookingId])
+  @@map("payments")
+}
+
+model Refund {
+  id          String       @id @default(uuid()) @db.Uuid
+  paymentId   String       @map("payment_id") @db.Uuid
+  bookingId   String       @map("booking_id") @db.Uuid
+  amountLkr   Int          @map("amount_lkr")
+  reason      String
+  status      RefundStatus @default(PENDING)
+  refundRef   String?      @unique @map("refund_ref")
+  processedAt DateTime?    @map("processed_at") @db.Timestamptz
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@map("refunds")
+}
+
+model Review {
+  id                  String    @id @default(uuid()) @db.Uuid
+  bookingId           String    @unique @map("booking_id") @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  vehicleId           String    @map("vehicle_id") @db.Uuid
+  rating              Int
+  ratingCondition     Int       @default(5) @map("rating_condition")
+  ratingCleanliness   Int       @default(5) @map("rating_cleanliness")
+  ratingPickup        Int       @default(5) @map("rating_pickup")
+  ratingReturn        Int       @default(5) @map("rating_return")
+  ratingCommunication Int       @default(5) @map("rating_communication")
+  title               String
+  comment             String
+  isVerified          Boolean   @default(true) @map("is_verified")
+  moderationStatus    String    @default("APPROVED") @map("moderation_status")
+  adminResponse       String?   @map("admin_response")
+  moderatedByUserId   String?   @map("moderated_by_user_id") @db.Uuid
+  moderatedAt         DateTime? @map("moderated_at") @db.Timestamptz
+  photoBlobKeys       String[]  @default([]) @map("photo_blob_keys")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId])
+  @@index([moderationStatus])
+  @@map("reviews")
+}
+
+model MaintenanceRecord {
+  id            String            @id @default(uuid()) @db.Uuid
+  vehicleId     String            @map("vehicle_id") @db.Uuid
+  category      String            @default("GENERAL")
+  title         String
+  description   String
+  serviceCenter String            @map("service_center")
+  technicianName String?          @map("technician_name")
+  costLkr       Int               @map("cost_lkr")
+  odometerKm    Int               @map("odometer_km")
+  nextServiceKm Int?              @map("next_service_km")
+  nextServiceDueAt DateTime?      @map("next_service_due_at") @db.Timestamptz
+  downtimeHours Int               @default(0) @map("downtime_hours")
+  scheduledAt   DateTime          @map("scheduled_at") @db.Timestamptz
+  completedAt   DateTime?         @map("completed_at") @db.Timestamptz
+  status        MaintenanceStatus @default(SCHEDULED)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, status])
+  @@map("maintenance_records")
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  type      String
+  title     String
+  message   String
+  isRead    Boolean  @default(false) @map("is_read")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  ipAddress   String?  @map("ip_address")
+  details     Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model PricingRule {
+  id                      String           @id @default(uuid()) @db.Uuid
+  name                    String
+  ruleType                String           @default("LONG_TERM") @map("rule_type")
+  categoryId              String?          @map("category_id") @db.Uuid
+  locationId              String?          @map("location_id") @db.Uuid
+  promoCode               String?          @map("promo_code")
+  minDays                 Int              @default(1) @map("min_days")
+  discountPercent         Int              @default(0) @map("discount_percent")
+  weekendSurchargePercent Int              @default(0) @map("weekend_surcharge_percent")
+  seasonalPercent         Int              @default(0) @map("seasonal_percent")
+  chauffeurDailyLkr       Int              @default(6500) @map("chauffeur_daily_lkr")
+  holidayDate             DateTime?        @map("holiday_date") @db.Timestamptz
+  validFrom               DateTime?        @map("valid_from") @db.Timestamptz
+  validTo                 DateTime?        @map("valid_to") @db.Timestamptz
+  priority                Int              @default(10)
+  isActive                Boolean          @default(true) @map("is_active")
+  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt               DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  category VehicleCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  location Location?        @relation(fields: [locationId], references: [id], onDelete: SetNull)
+
+  @@index([isActive, minDays])
+  @@index([promoCode])
+  @@map("pricing_rules")
+}
+
+model VehicleInspection {
+  id                          String         @id @default(uuid()) @db.Uuid
+  bookingId                   String         @map("booking_id") @db.Uuid
+  vehicleId                   String         @map("vehicle_id") @db.Uuid
+  inspectionType              InspectionType @map("inspection_type")
+  inspectorUserId             String         @map("inspector_user_id") @db.Uuid
+  customerId                  String?        @map("customer_id") @db.Uuid
+  odometerKm                  Int            @map("odometer_km")
+  fuelLevelPercent            Int            @map("fuel_level_percent")
+  conditionChecklist          Json           @map("condition_checklist")
+  damageRecords               Json           @default("[]") @map("damage_records")
+  notes                       String?
+  photos                      Json           @default("[]")
+  customerAcknowledgedAt      DateTime?      @map("customer_acknowledged_at") @db.Timestamptz
+  customerAcknowledgementNote String?        @map("customer_acknowledgement_note")
+  legalNotice                 String         @default("Acknowledgment records condition visibility only and is not a legally binding electronic signature.") @map("legal_notice")
+  staffAcknowledgedAt         DateTime?      @map("staff_acknowledged_at") @db.Timestamptz
+  createdAt                   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt                   DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, inspectionType])
+  @@index([vehicleId])
+  @@map("vehicle_inspections")
+}
+
+model HandoverRecord {
+  id                     String        @id @default(uuid()) @db.Uuid
+  bookingId              String        @map("booking_id") @db.Uuid
+  phase                  HandoverPhase
+  currentStep            Int           @default(1) @map("current_step")
+  stepsCompleted         Json          @default("[]") @map("steps_completed")
+  staffUserId            String?       @map("staff_user_id") @db.Uuid
+  kycVerifiedSnapshot    Boolean       @default(false) @map("kyc_verified_snapshot")
+  paymentVerifiedSnapshot Boolean      @default(false) @map("payment_verified_snapshot")
+  pickupInspectionId     String?       @map("pickup_inspection_id") @db.Uuid
+  returnInspectionId     String?       @map("return_inspection_id") @db.Uuid
+  depositReconciled      Boolean       @default(false) @map("deposit_reconciled")
+  customerAcknowledged   Boolean       @default(false) @map("customer_acknowledged")
+  staffAcknowledged      Boolean       @default(false) @map("staff_acknowledged")
+  completedAt            DateTime?     @map("completed_at") @db.Timestamptz
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, phase])
+  @@map("handover_records")
+}
+
+model IncidentReport {
+  id                  String           @id @default(uuid()) @db.Uuid
+  bookingId           String           @map("booking_id") @db.Uuid
+  vehicleId           String           @map("vehicle_id") @db.Uuid
+  reporterUserId      String           @map("reporter_user_id") @db.Uuid
+  category            IncidentCategory
+  status              IncidentStatus   @default(OPEN)
+  locationText        String           @map("location_text")
+  description         String
+  occurredAt          DateTime         @map("occurred_at") @db.Timestamptz
+  photoBlobKeys       Json             @default("[]") @map("photo_blob_keys")
+  assignedStaffUserId String?          @map("assigned_staff_user_id") @db.Uuid
+  resolutionNotes     String?          @map("resolution_notes")
+  resolvedAt          DateTime?        @map("resolved_at") @db.Timestamptz
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking  Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  vehicle  Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  reporter User    @relation(fields: [reporterUserId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("incident_reports")
+}
+
+model RoadsideAssistanceRequest {
+  id                 String           @id @default(uuid()) @db.Uuid
+  bookingId          String           @map("booking_id") @db.Uuid
+  userId             String           @map("user_id") @db.Uuid
+  issueType          String           @map("issue_type")
+  status             AssistanceStatus @default(REQUESTED)
+  sharedLocationText String?          @map("shared_location_text")
+  sharedLat          Float?           @map("shared_lat")
+  sharedLng          Float?           @map("shared_lng")
+  locationOptIn      Boolean          @default(false) @map("location_opt_in")
+  contactPhone       String?          @map("contact_phone")
+  notes              String?
+  staffNotes         String?          @map("staff_notes")
+  resolvedAt         DateTime?        @map("resolved_at") @db.Timestamptz
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("roadside_assistance_requests")
+}
+
+model DeliverySchedule {
+  id                  String               @id @default(uuid()) @db.Uuid
+  bookingId           String               @unique @map("booking_id") @db.Uuid
+  locationType        DeliveryLocationType @map("location_type")
+  deliveryStatus      DeliveryStatus       @default(REQUESTED) @map("delivery_status")
+  addressLine         String?              @map("address_line")
+  hotelName           String?              @map("hotel_name")
+  flightNumber        String?              @map("flight_number")
+  arrivalAt           DateTime?            @map("arrival_at") @db.Timestamptz
+  instructions        String?
+  meetAndGreet        Boolean              @default(false) @map("meet_and_greet")
+  deliveryFeeLkr      Int                  @default(0) @map("delivery_fee_lkr")
+  assignedStaffUserId String?              @map("assigned_staff_user_id") @db.Uuid
+  assignedStaffName   String?              @map("assigned_staff_name")
+  scheduledAt         DateTime             @map("scheduled_at") @db.Timestamptz
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([assignedStaffUserId, scheduledAt])
+  @@map("delivery_schedules")
+}
+
+model LoyaltyAccount {
+  id               String      @id @default(uuid()) @db.Uuid
+  userId           String      @unique @map("user_id") @db.Uuid
+  pointsBalance    Int         @default(0) @map("points_balance")
+  lifetimePoints   Int         @default(0) @map("lifetime_points")
+  tier             LoyaltyTier @default(MEMBER)
+  referralCode     String      @unique @map("referral_code")
+  referredByUserId String?     @map("referred_by_user_id") @db.Uuid
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions LoyaltyTransaction[]
+
+  @@map("loyalty_accounts")
+}
+
+model LoyaltyTransaction {
+  id           String   @id @default(uuid()) @db.Uuid
+  accountId    String   @map("account_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  deltaPoints  Int      @map("delta_points")
+  reason       String
+  referenceKey String   @unique @map("reference_key")
+  bookingId    String?  @map("booking_id") @db.Uuid
+  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  account LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("loyalty_transactions")
+}
+
+model SavedItinerary {
+  id                   String   @id @default(uuid()) @db.Uuid
+  userId               String   @map("user_id") @db.Uuid
+  title                String
+  originCity           String   @map("origin_city")
+  destinationCity      String   @map("destination_city")
+  stopsJson            Json     @map("stops_json")
+  recommendedVehicleId String?  @map("recommended_vehicle_id") @db.Uuid
+  estimatedDays        Int      @default(3) @map("estimated_days")
+  estimatedBudgetLkr   Int      @default(0) @map("estimated_budget_lkr")
+  aiNotes              String?  @map("ai_notes")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("saved_itineraries")
+}
+
+model DepositRecord {
+  id                   String        @id @default(uuid()) @db.Uuid
+  bookingId            String        @unique @map("booking_id") @db.Uuid
+  userId               String        @map("user_id") @db.Uuid
+  amountLkr            Int           @map("amount_lkr")
+  status               DepositStatus @default(REQUIRED)
+  heldAmountLkr        Int           @default(0) @map("held_amount_lkr")
+  deductedAmountLkr    Int           @default(0) @map("deducted_amount_lkr")
+  refundedAmountLkr    Int           @default(0) @map("refunded_amount_lkr")
+  paymentRef           String?       @map("payment_ref")
+  refundRef            String?       @map("refund_ref")
+  deductionReason      String?       @map("deduction_reason")
+  evidenceInspectionId String?       @map("evidence_inspection_id") @db.Uuid
+  eventsJson           Json          @default("[]") @map("events_json")
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("deposit_records")
+}
+
+model TrafficFine {
+  id                       String            @id @default(uuid()) @db.Uuid
+  bookingId                String            @map("booking_id") @db.Uuid
+  vehicleId                String            @map("vehicle_id") @db.Uuid
+  userId                   String            @map("user_id") @db.Uuid
+  fineRef                  String            @unique @map("fine_ref")
+  violation                String
+  occurredAt               DateTime          @map("occurred_at") @db.Timestamptz
+  amountLkr                Int               @map("amount_lkr")
+  status                   TrafficFineStatus @default(RECORDED)
+  supportingDocKey         String?           @map("supporting_doc_key")
+  supportingDocContentType String?           @map("supporting_doc_content_type")
+  customerDisputeNote      String?           @map("customer_dispute_note")
+  disputedAt               DateTime?         @map("disputed_at") @db.Timestamptz
+  resolutionNote           String?           @map("resolution_note")
+  resolvedAt               DateTime?         @map("resolved_at") @db.Timestamptz
+  createdByUserId          String?           @map("created_by_user_id") @db.Uuid
+  createdAt                DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt                DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([bookingId])
+  @@map("traffic_fines")
+}
+
+model PartnerPayout {
+  id             String       @id @default(uuid()) @db.Uuid
+  partnerId      String       @map("partner_id") @db.Uuid
+  bookingId      String       @map("booking_id") @db.Uuid
+  grossAmountLkr Int          @map("gross_amount_lkr")
+  commissionLkr  Int          @map("commission_lkr")
+  netPayoutLkr   Int          @map("net_payout_lkr")
+  status         PayoutStatus @default(PENDING_PROVIDER_CONFIG)
+  payoutRef      String?      @map("payout_ref")
+  notes          String?
+  paidAt         DateTime?    @map("paid_at") @db.Timestamptz
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  partner VehiclePartner @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  booking Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([partnerId, status])
+  @@map("partner_payouts")
+}
+
+model BusinessConfig {
+  key             String   @id
+  valueJson       Json     @map("value_json")
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("business_configs")
+}
