@@ -1587,20 +1587,135 @@ export class LocalPreviewRepository implements IDrivoraRepository {
     return this.listBookingsForUser(userId);
   }
 
-  async confirmPaymentAtomic(_params: {
+  // Test-only payment simulator. The public API never calls this method; production settlement
+  // must come from a verified payment-provider callback.
+  async confirmPaymentAtomic(params: {
     bookingId: string;
     actorUserId: string;
     isAdmin: boolean;
     method: string;
     provider?: string;
   }): Promise<BookingRecord> {
-    throw new AppError(
-      503,
-      'PAYMENT_PROVIDER_NOT_CONFIGURED',
-      'Payment settlement requires a verified payment-provider callback. Client-side confirmation is not permitted.'
-    );
+    if (process.env.NODE_ENV !== 'test') {
+      throw new AppError(503, 'PAYMENT_PROVIDER_NOT_CONFIGURED', 'Local payment simulation is available only in automated tests.');
+    }
+    return this.withMutex(async () => {
+      const booking = this.bookings.find((b) => b.id === params.bookingId);
+      if (!booking) throw new NotFoundError('Booking not found.');
+      if (!params.isAdmin && booking.userId !== params.actorUserId) {
+        throw new ForbiddenError('Not authorized to settle this reservation.');
+      }
+      if (booking.status === 'CANCELLED') {
+        throw new ValidationError('Cancelled reservations cannot be paid.');
+      }
+      if (booking.payments?.some((p) => p.status === 'SUCCEEDED')) {
+        throw new ConflictError('Payment has already been completed for this reservation.');
+      }
+
+      const txRef = `TXN-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+      const confirmedAtIso = new Date().toISOString();
+      const pending = booking.payments?.find((p) => p.status === 'PENDING');
+      if (pending) {
+        pending.status = 'SUCCEEDED';
+        pending.method = params.method;
+        pending.provider = params.provider ?? 'PAYHERE_LK';
+        pending.transactionRef = txRef;
+        pending.paidAt = confirmedAtIso;
+      }
+      booking.status = 'CONFIRMED';
+      booking.updatedAt = confirmedAtIso;
+
+      // Update Deposit ledger -> HELD
+      const dep = this.deposits.find((d) => d.bookingId === booking.id);
+      if (dep) {
+        dep.status = 'HELD';
+        dep.heldAmountLkr = dep.amountLkr;
+        dep.paymentRef = txRef;
+        dep.updatedAt = confirmedAtIso;
+        dep.events.unshift({
+          id: crypto.randomUUID(),
+          action: 'HELD',
+          amountLkr: dep.amountLkr,
+          note: `Deposit authorization held upon payment confirmation (${txRef})`,
+          actorUserId: params.actorUserId,
+          createdAt: confirmedAtIso,
+        });
+      }
+
+      // Update delivery status to CONFIRMED if present
+      const delivery = this.deliveries.find((d) => d.bookingId === booking.id);
+      if (delivery && delivery.deliveryStatus === 'REQUESTED') {
+        delivery.deliveryStatus = 'CONFIRMED';
+        delivery.updatedAt = confirmedAtIso;
+      }
+
+      // Earn Loyalty Points idempotently
+      const loyaltyCfg = await this.getBusinessConfig<LoyaltyConfig>('loyalty', DEFAULT_LOYALTY_CONFIG);
+      const account = await this.getOrCreateLoyaltyAccount(booking.userId);
+      const { earnMultiplier } = computeLoyaltyTier(account.lifetimePoints, loyaltyCfg.tiers);
+      const earnedPoints = Math.max(
+        10,
+        Math.round((booking.totalAmountLkr / 1000) * loyaltyCfg.pointsPer1000Lkr * earnMultiplier)
+      );
+      await this.adjustLoyaltyPoints({
+        userId: booking.userId,
+        actorUserId: params.actorUserId,
+        deltaPoints: earnedPoints,
+        reason: `Earned on booking ${booking.bookingCode}`,
+        referenceKey: `earn-payment-${booking.id}`,
+        bookingId: booking.id,
+      });
+
+      // Partner Payout ledger entry if vehicle belongs to partner
+      const vehicle = this.vehicles.find((v) => v.id === booking.vehicleId);
+      if (vehicle?.partnerId) {
+        const partner = this.partners.find((p) => p.id === vehicle.partnerId);
+        if (partner && !this.partnerPayouts.some((pp) => pp.bookingId === booking.id)) {
+          const commissionLkr = Math.round((booking.totalAmountLkr * partner.commissionPercent) / 100);
+          const netPayoutLkr = Math.max(0, booking.totalAmountLkr - commissionLkr);
+          this.partnerPayouts.unshift({
+            id: crypto.randomUUID(),
+            partnerId: partner.id,
+            bookingId: booking.id,
+            grossAmountLkr: booking.totalAmountLkr,
+            commissionLkr,
+            netPayoutLkr,
+            status: 'PENDING_PROVIDER_CONFIG',
+            payoutRef: null,
+            notes: 'Awaiting configured automated disbursement bank/gateway settlement provider',
+            paidAt: null,
+            createdAt: confirmedAtIso,
+            bookingCode: booking.bookingCode,
+          });
+        }
+      }
+
+      this.notifyUser(
+        booking.userId,
+        'BOOKING_CONFIRMED',
+        `Booking Confirmed · ${booking.bookingCode}`,
+        `${booking.vehicle ? `${booking.vehicle.make} ${booking.vehicle.model}` : 'Your vehicle'} is confirmed for pickup.`,
+        { bookingId: booking.id, bookingCode: booking.bookingCode }
+      );
+      this.notifyUser(
+        booking.userId,
+        'PAYMENT_RECEIVED',
+        `Payment Received · ${booking.bookingCode}`,
+        `LKR ${booking.totalAmountLkr.toLocaleString()} received via ${params.method} (Ref: ${txRef}). Earned ${earnedPoints} DRIVORA Rewards points.`,
+        {
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          transactionRef: txRef,
+          amountLkr: booking.totalAmountLkr,
+        }
+      );
+
+      this.addAudit(params.actorUserId, 'PAYMENT_CONFIRMED', 'Booking', booking.id, { transactionRef: txRef });
+      return this.enrichBooking(booking);
+    });
   }
 
+  // ==================== Verified Reviews ====================
   async listReviews(vehicleId?: string, includeHidden = false): Promise<ReviewRecord[]> {
     return this.reviews.filter((r) => {
       if (vehicleId && r.vehicleId !== vehicleId) return false;
