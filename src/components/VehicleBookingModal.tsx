@@ -435,51 +435,25 @@ export function VehicleBookingModal({
               ) : heldBooking ? (
                 <div className="space-y-5">
                   <div>
-                    <p className="text-xs font-medium text-[#0F5E4D] dark:text-[#34C69F]">
-                      Step 2 of 2 · Settlement
+                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                      Reservation pending · Not confirmed
                     </p>
                     <h3 className="mt-1 font-display text-lg font-bold text-[#111315] dark:text-[#F3F4F2]">
-                      Complete Payment for {heldBooking.bookingCode}
+                      Payment is temporarily unavailable
                     </h3>
                     <p className="mt-1 text-xs text-[#525860] dark:text-[#A3AAB2]">
-                      Your reservation dates are atomically held in PostgreSQL. Select a payment method to confirm.
+                      Booking {heldBooking.bookingCode} has not been paid or confirmed. DRIVORA will not mark a reservation as paid until the payment provider verifies the transaction.
                     </p>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {[
-                      { id: 'CARD' as const, label: 'Visa / Mastercard (PayHere LK)' },
-                      { id: 'LANKAQR' as const, label: 'LankaQR Instant Mobile Transfer' },
-                      { id: 'BANK_TRANSFER' as const, label: 'CEFTS Local Bank Transfer' },
-                    ].map((opt) => (
-                      <label
-                        key={opt.id}
-                        className={`flex min-h-[48px] items-center justify-between rounded-lg border px-4 py-3 text-sm cursor-pointer ${
-                          paymentMethod === opt.id
-                            ? 'border-[#0F5E4D] bg-[#F2F8F6] text-[#111315] dark:border-[#34C69F] dark:bg-[#0F5E4D]/20 dark:text-[#F3F4F2]'
-                            : 'border-[#E5E5E0] bg-white text-[#525860] dark:border-[#262C33] dark:bg-[#1B2025] dark:text-[#A3AAB2]'
-                        }`}
-                      >
-                        <span>{opt.label}</span>
-                        <input
-                          type="radio"
-                          name="paymentMethod"
-                          checked={paymentMethod === opt.id}
-                          onChange={() => setPaymentMethod(opt.id)}
-                          className="h-4 w-4 accent-[#0F5E4D]"
-                        />
-                      </label>
-                    ))}
+                  <div
+                    role="status"
+                    className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  >
+                    Payment settlement is disabled until a signed provider callback can be verified. Do not transfer money manually or treat this pending reservation as confirmed.
                   </div>
 
-                  <div className="rounded-lg border border-[#E5E5E0] bg-[#F8F8F6] p-4 flex items-center justify-between dark:border-[#262C33] dark:bg-[#1B2025]">
-                    <span className="text-sm font-medium text-[#111315] dark:text-[#F3F4F2]">
-                      Amount Due Now
-                    </span>
-                    <span className="font-mono text-lg font-bold text-[#111315] dark:text-[#F3F4F2] tabular-nums">
-                      {formatLkr(heldBooking.totalAmountLkr)}
-                    </span>
-                  </div>
+
 
                   {error && (
                     <div
@@ -495,20 +469,30 @@ export function VehicleBookingModal({
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={handleConfirmPayment}
-                      className="w-full min-h-[48px] rounded-lg bg-[#0F5E4D] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0A4538] disabled:opacity-50 transition-colors cursor-pointer"
+                      onClick={async () => {
+                        if (submitting) return;
+                        setSubmitting(true);
+                        setError(null);
+                        try {
+                          await api.cancelBooking(heldBooking.id, 'Cancelled because online payment is unavailable');
+                          onReturnToDashboard(heldBooking.id);
+                        } catch (err) {
+                          setError(err instanceof ApiClientError ? err.message : 'Unable to cancel this pending reservation.');
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }}
+                      className="w-full min-h-[48px] rounded-lg border border-[#D4D4CE] bg-white px-4 py-3 text-sm font-semibold text-[#991B1B] hover:bg-[#FEF2F2] disabled:opacity-50 dark:border-[#323A44] dark:bg-[#15191C] dark:text-[#FCA5A5] dark:hover:bg-[#450A0A]/40"
                     >
-                      {submitting
-                        ? 'Verifying Payment...'
-                        : `Pay ${formatLkr(heldBooking.totalAmountLkr)} & Confirm`}
+                      {submitting ? 'Cancelling...' : 'Cancel Pending Reservation'}
                     </button>
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={() => onReturnToDashboard(heldBooking.id)}
-                      className="w-full min-h-[44px] rounded-lg border border-[#D4D4CE] bg-white px-4 py-2.5 text-xs font-medium text-[#111315] hover:bg-[#EFEFEA] dark:border-[#323A44] dark:bg-[#15191C] dark:text-[#F3F4F2] dark:hover:bg-[#1E242A] cursor-pointer"
+                      className="w-full min-h-[44px] rounded-lg border border-[#D4D4CE] bg-white px-4 py-2.5 text-xs font-medium text-[#111315] hover:bg-[#EFEFEA] dark:border-[#323A44] dark:bg-[#15191C] dark:text-[#F3F4F2] dark:hover:bg-[#1E242A]"
                     >
-                      Save Hold &amp; View in Customer Dashboard
+                      View in Customer Dashboard
                     </button>
                   </div>
                 </div>
