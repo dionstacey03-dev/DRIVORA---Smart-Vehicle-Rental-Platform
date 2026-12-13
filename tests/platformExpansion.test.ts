@@ -1,7 +1,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import app from '../src/server/app.ts';
-import { resetRepositoryCacheForTest } from '../src/server/db/repository.ts';
+import { getRepository, resetRepositoryCacheForTest } from '../src/server/db/repository.ts';
 
 const PNG_1X1_BASE64 =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
@@ -36,6 +36,25 @@ async function apiReq(
   const buffer = Buffer.from(await res.arrayBuffer());
   return { status: res.status, headers: res.headers, body: null, raw: buffer };
 }
+
+async function simulateVerifiedPaymentForTest(
+  bookingId: string,
+  token: string,
+  method: 'CARD' | 'LANKAQR' | 'BANK_TRANSFER' = 'CARD'
+) {
+  const session = await apiReq('/api/auth/me', { token });
+  assert.equal(session.status, 200);
+  const repo = getRepository();
+  const data = await repo.confirmPaymentAtomic({
+    bookingId,
+    actorUserId: session.body.data.user.id,
+    isAdmin: session.body.data.user.role === 'ADMIN',
+    method,
+    provider: 'TEST_SIMULATOR',
+  });
+  return { status: 200, body: { data } };
+}
+
 
 describe('DRIVORA Ultimate Platform Expansion & BI Upgrade Suite', () => {
   beforeEach(() => {
@@ -201,11 +220,7 @@ describe('DRIVORA Ultimate Platform Expansion & BI Upgrade Suite', () => {
     assert.equal(bk1.status, 201);
     assert.equal(bk1.body.data.deliveryFeeLkr, quote.body.data.deliveryFeeLkr);
 
-    const paid1 = await apiReq('/api/payments/confirm', {
-      method: 'POST',
-      token: custToken,
-      body: { bookingId: bk1.body.data.id, method: 'CARD' },
-    });
+    const paid1 = await simulateVerifiedPaymentForTest(bk1.body.data.id, custToken, 'CARD');
     assert.equal(paid1.status, 200);
 
     const rewardsRes = await apiReq('/api/rewards/me', { token: custToken });
@@ -260,11 +275,7 @@ describe('DRIVORA Ultimate Platform Expansion & BI Upgrade Suite', () => {
     assert.equal(bk.status, 201);
     const bookingId = bk.body.data.id as string;
 
-    await apiReq('/api/payments/confirm', {
-      method: 'POST',
-      token: custToken,
-      body: { bookingId, method: 'CARD' },
-    });
+    await simulateVerifiedPaymentForTest(bookingId, custToken, 'CARD');
 
     // Review must be rejected before COMPLETED status
     const earlyReview = await apiReq('/api/reviews', {
@@ -675,11 +686,7 @@ describe('DRIVORA Ultimate Platform Expansion & BI Upgrade Suite', () => {
       },
     });
     assert.equal(partnerBk.status, 201);
-    await apiReq('/api/payments/confirm', {
-      method: 'POST',
-      token: otherToken,
-      body: { bookingId: partnerBk.body.data.id, method: 'LANKAQR' },
-    });
+    await simulateVerifiedPaymentForTest(partnerBk.body.data.id, otherToken, 'LANKAQR');
 
     const partnerMe = await apiReq('/api/partners/me', { token: custToken });
     assert.equal(partnerMe.status, 200);

@@ -457,6 +457,7 @@ model Booking {
   insuranceAmountLkr    Int           @default(0) @map("insurance_amount_lkr")
   currency              String        @default("LKR")
   notes                 String?
+  paymentExpiresAt      DateTime?     @map("payment_expires_at") @db.Timestamptz
   cancelledAt           DateTime?     @map("cancelled_at") @db.Timestamptz
   cancellationReason    String?       @map("cancellation_reason")
   handoverCompletedAt   DateTime?     @map("handover_completed_at") @db.Timestamptz
@@ -484,6 +485,7 @@ model Booking {
   @@index([userId])
   @@index([vehicleId, pickupAt, dropoffAt])
   @@index([status])
+  @@index([status, paymentExpiresAt])
   @@map("bookings")
 }
 

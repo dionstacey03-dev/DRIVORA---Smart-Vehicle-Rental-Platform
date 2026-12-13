@@ -1,5 +1,5 @@
 {
-  "name": "react-example",
+  "name": "drivora-smart-vehicle-rental-platform",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -8,7 +8,7 @@
     "build": "prisma generate && vite build",
     "preview": "tsx server.ts",
     "start": "tsx server.ts",
-    "clean": "rm -rf dist server.js",
+    "clean": "node -e \"for (const p of ['dist','server.js']) require('node:fs').rmSync(p,{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "db:generate": "prisma generate",

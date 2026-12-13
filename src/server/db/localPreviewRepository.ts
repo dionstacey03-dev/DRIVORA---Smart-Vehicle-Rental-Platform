@@ -6,6 +6,7 @@ import type {
   VehicleFilterParams,
 } from './repository.ts';
 import {
+  AppError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -82,6 +83,26 @@ interface InternalUser extends AuthUser {
 }
 
 const ACTIVE_STATUSES: Set<BookingStatus> = new Set(['PENDING_PAYMENT', 'CONFIRMED', 'ACTIVE']);
+
+function assertBookingStatusTransition(
+  current: BookingStatus,
+  next: BookingStatus,
+  hasSuccessfulPayment: boolean
+): void {
+  const allowed: Record<BookingStatus, BookingStatus[]> = {
+    PENDING_PAYMENT: ['CONFIRMED'],
+    CONFIRMED: ['ACTIVE'],
+    ACTIVE: ['COMPLETED'],
+    COMPLETED: [],
+    CANCELLED: [],
+  };
+  if (!allowed[current].includes(next)) {
+    throw new ConflictError(`Invalid booking status transition: ${current} -> ${next}.`);
+  }
+  if (next === 'CONFIRMED' && !hasSuccessfulPayment) {
+    throw new ConflictError('A booking cannot be confirmed without a verified successful payment.');
+  }
+}
 
 export class LocalPreviewRepository implements IDrivoraRepository {
   public readonly mode = 'local-preview-store' as const;
@@ -1085,6 +1106,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
     locationCode?: string;
     categorySlug?: string;
   }) {
+    await this.expirePendingPaymentBookings();
     const list = await this.listVehicles({
       locationCode: params.locationCode,
       categorySlug: params.categorySlug,
@@ -1099,7 +1121,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
         const hasOverlap = this.bookings.some(
           (b) =>
             b.vehicleId === v.id &&
-            ACTIVE_STATUSES.has(b.status) &&
+            (b.status === 'CONFIRMED' || b.status === 'ACTIVE' || (b.status === 'PENDING_PAYMENT' && b.paymentExpiresAt != null && new Date(b.paymentExpiresAt).getTime() > Date.now())) &&
             new Date(b.pickupAt).getTime() < params.dropoffAt.getTime() &&
             new Date(b.dropoffAt).getTime() > params.pickupAt.getTime()
         );
@@ -1110,6 +1132,82 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       });
   }
 
+  private restoreRedeemedLoyaltyPoints(params: {
+    bookingId: string;
+    userId: string;
+    bookingCode: string;
+    actorUserId: string;
+    reason: string;
+    referencePrefix: 'restore-cancelled-booking' | 'restore-expired-booking';
+  }): void {
+    const redemption = this.loyaltyTransactions.find(
+      (transaction) => transaction.referenceKey === `redeem-booking-${params.bookingId}`
+    );
+    const referenceKey = `${params.referencePrefix}-${params.bookingId}`;
+    if (!redemption || redemption.deltaPoints >= 0) return;
+    if (this.loyaltyTransactions.some((transaction) => transaction.referenceKey === referenceKey)) return;
+
+    const account = this.loyaltyAccounts.get(params.userId);
+    if (!account) return;
+    const points = Math.abs(redemption.deltaPoints);
+    account.pointsBalance += points;
+    account.updatedAt = new Date().toISOString();
+    // Restoring a redemption restores spendable balance only; it must not inflate lifetime-earned points.
+    this.loyaltyTransactions.unshift({
+      id: crypto.randomUUID(),
+      accountId: account.id,
+      userId: params.userId,
+      deltaPoints: points,
+      reason: params.reason,
+      referenceKey,
+      bookingId: params.bookingId,
+      actorUserId: params.actorUserId,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  private async expirePendingPaymentBookings(now = new Date()): Promise<void> {
+    for (const booking of this.bookings) {
+      if (
+        booking.status !== 'PENDING_PAYMENT' ||
+        !booking.paymentExpiresAt ||
+        new Date(booking.paymentExpiresAt).getTime() > now.getTime()
+      ) continue;
+
+      booking.status = 'CANCELLED';
+      booking.cancelledAt = now.toISOString();
+      booking.cancellationReason = 'Payment window expired';
+      booking.updatedAt = now.toISOString();
+
+      this.restoreRedeemedLoyaltyPoints({
+        bookingId: booking.id,
+        userId: booking.userId,
+        bookingCode: booking.bookingCode,
+        actorUserId: booking.userId,
+        reason: `Restored after payment window expired for ${booking.bookingCode}`,
+        referencePrefix: 'restore-expired-booking',
+      });
+
+      const deposit = this.deposits.find((item) => item.bookingId === booking.id);
+      if (deposit && deposit.status === 'REQUIRED') deposit.status = 'RELEASED';
+      const delivery = this.deliveries.find((item) => item.bookingId === booking.id);
+      if (delivery && delivery.deliveryStatus === 'REQUESTED') {
+        delivery.deliveryStatus = 'CANCELLED';
+        delivery.updatedAt = now.toISOString();
+      }
+      this.notifyUser(
+        booking.userId,
+        'BOOKING_CANCELLED',
+        `Reservation Expired · ${booking.bookingCode}`,
+        `Reservation ${booking.bookingCode} expired because payment was not completed within 15 minutes. Any redeemed reward points were restored.`,
+        { bookingId: booking.id, bookingCode: booking.bookingCode, reason: 'PAYMENT_WINDOW_EXPIRED' }
+      );
+      this.addAudit(booking.userId, 'BOOKING_PAYMENT_WINDOW_EXPIRED', 'Booking', booking.id, {
+        reason: 'PAYMENT_WINDOW_EXPIRED',
+      });
+    }
+  }
+
   private enrichBooking(b: BookingRecord): BookingRecord {
     const delivery = this.deliveries.find((d) => d.bookingId === b.id) ?? null;
     const depositRecord = this.deposits.find((d) => d.bookingId === b.id) ?? null;
@@ -1117,21 +1215,25 @@ export class LocalPreviewRepository implements IDrivoraRepository {
   }
 
   async listBookingsForUser(userId: string): Promise<BookingRecord[]> {
+    await this.expirePendingPaymentBookings();
     return this.bookings.filter((b) => b.userId === userId).map((b) => this.enrichBooking(b));
   }
 
   async listAllBookings(status?: BookingStatus): Promise<BookingRecord[]> {
+    await this.expirePendingPaymentBookings();
     const rows = status ? this.bookings.filter((b) => b.status === status) : this.bookings;
     return rows.map((b) => this.enrichBooking(b));
   }
 
   async getBookingById(id: string): Promise<BookingRecord | null> {
+    await this.expirePendingPaymentBookings();
     const b = this.bookings.find((item) => item.id === id);
     return b ? this.enrichBooking(b) : null;
   }
 
   async createBookingAtomic(input: CreateBookingInput): Promise<BookingRecord> {
     return this.withMutex(async () => {
+      await this.expirePendingPaymentBookings();
       const vehicle = this.vehicles.find((v) => v.id === input.vehicleId);
       if (!vehicle) throw new NotFoundError('Selected vehicle was not found.');
 
@@ -1243,6 +1345,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
         pickupAt: input.pickupAt.toISOString(),
         dropoffAt: input.dropoffAt.toISOString(),
         status: 'PENDING_PAYMENT',
+        paymentExpiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         driverOption: input.driverOption,
         baseAmountLkr:
           quote.baseAmountLkr +
@@ -1377,15 +1480,14 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       const paid = booking.payments?.find((p) => p.status === 'SUCCEEDED');
       if (paid) {
         refundRef = `RFD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-        paid.status = 'REFUNDED';
         booking.refunds = booking.refunds ?? [];
         booking.refunds.unshift({
           id: crypto.randomUUID(),
           amountLkr: paid.amountLkr,
           reason: params.reason,
-          status: 'PROCESSED',
+          status: 'PENDING',
           refundRef,
-          processedAt: new Date().toISOString(),
+          processedAt: null,
         });
       }
 
@@ -1395,17 +1497,24 @@ export class LocalPreviewRepository implements IDrivoraRepository {
       booking.cancellationReason = params.reason;
       booking.updatedAt = nowIso;
 
+      this.restoreRedeemedLoyaltyPoints({
+        bookingId: booking.id,
+        userId: booking.userId,
+        bookingCode: booking.bookingCode,
+        actorUserId: params.actorUserId,
+        reason: `Restored for cancelled reservation ${booking.bookingCode}`,
+        referencePrefix: 'restore-cancelled-booking',
+      });
+
       const dep = this.deposits.find((d) => d.bookingId === booking.id);
-      if (dep && ['REQUIRED', 'COLLECTED', 'HELD'].includes(dep.status)) {
-        dep.status = dep.heldAmountLkr > 0 ? 'REFUNDED' : 'RELEASED';
-        dep.refundedAmountLkr = dep.heldAmountLkr;
-        dep.heldAmountLkr = 0;
+      if (dep && dep.status === 'REQUIRED') {
+        dep.status = 'RELEASED';
         dep.updatedAt = nowIso;
         dep.events.unshift({
           id: crypto.randomUUID(),
-          action: dep.status,
-          amountLkr: dep.refundedAmountLkr,
-          note: `Booking cancelled (${params.reason})`,
+          action: 'RELEASED',
+          amountLkr: 0,
+          note: `Unpaid reservation cancelled; no deposit was collected (${params.reason})`,
           actorUserId: params.actorUserId,
           createdAt: nowIso,
         });
@@ -1428,14 +1537,14 @@ export class LocalPreviewRepository implements IDrivoraRepository {
         this.notifyUser(
           booking.userId,
           'REFUND_STATUS',
-          `Refund Processed · ${booking.bookingCode}`,
-          `Refund ${refundRef} for LKR ${paid.amountLkr.toLocaleString()} has been marked processed.`,
+          `Refund Pending · ${booking.bookingCode}`,
+          `Refund ${refundRef} for LKR ${paid.amountLkr.toLocaleString()} is recorded as pending. It has not been sent to the payment provider and requires provider processing.`,
           {
             bookingId: booking.id,
             bookingCode: booking.bookingCode,
             refundRef,
             amountLkr: paid.amountLkr,
-            status: 'PROCESSED',
+            status: 'PENDING',
           }
         );
       }
@@ -1452,6 +1561,7 @@ export class LocalPreviewRepository implements IDrivoraRepository {
     const booking = this.bookings.find((b) => b.id === params.bookingId);
     if (!booking) throw new NotFoundError('Booking not found.');
     const prev = booking.status;
+    assertBookingStatusTransition(prev, params.status, Boolean(booking.payments?.some((payment) => payment.status === 'SUCCEEDED')));
     booking.status = params.status;
     booking.updatedAt = new Date().toISOString();
 
@@ -1480,6 +1590,8 @@ export class LocalPreviewRepository implements IDrivoraRepository {
     return this.listBookingsForUser(userId);
   }
 
+  // Test-only payment simulator. The public API never calls this method; production settlement
+  // must come from a verified payment-provider callback.
   async confirmPaymentAtomic(params: {
     bookingId: string;
     actorUserId: string;
@@ -1487,6 +1599,9 @@ export class LocalPreviewRepository implements IDrivoraRepository {
     method: string;
     provider?: string;
   }): Promise<BookingRecord> {
+    if (process.env.NODE_ENV !== 'test') {
+      throw new AppError(503, 'PAYMENT_PROVIDER_NOT_CONFIGURED', 'Local payment simulation is available only in automated tests.');
+    }
     return this.withMutex(async () => {
       const booking = this.bookings.find((b) => b.id === params.bookingId);
       if (!booking) throw new NotFoundError('Booking not found.');

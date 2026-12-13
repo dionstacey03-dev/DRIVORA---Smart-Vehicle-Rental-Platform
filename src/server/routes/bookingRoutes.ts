@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getRepository } from '../db/repository.ts';
 import { requireAuth } from '../lib/auth.ts';
 import { readPrivateAssetFromBlob, uploadAssetToBlob } from '../lib/blob.ts';
-import { ForbiddenError, NotFoundError, ValidationError } from '../types.ts';
+import { AppError, ForbiddenError, NotFoundError, ValidationError } from '../types.ts';
 
 export const bookingRoutes = new Hono();
 export const paymentRoutes = new Hono();
@@ -134,30 +134,15 @@ paymentRoutes.get('/', async (c) => {
   return c.json({ ok: true, data: payments });
 });
 
-const confirmPaymentSchema = z.object({
-  bookingId: z.string().min(1),
-  method: z.enum(['CARD', 'LANKAQR', 'BANK_TRANSFER']).default('CARD'),
-  provider: z.string().max(40).default('PAYHERE_LK'),
-});
-
+// Payment settlement is disabled until a verified provider callback is integrated.
+// Client requests must never be able to manufacture a successful transaction.
 paymentRoutes.post('/confirm', async (c) => {
-  const user = await requireAuth(c);
-  const body = await c.req.json().catch(() => null);
-  const parsed = confirmPaymentSchema.safeParse(body);
-  if (!parsed.success) {
-    throw new ValidationError('Invalid payment confirmation payload.', parsed.error.flatten());
-  }
-
-  const repo = getRepository();
-  const updated = await repo.confirmPaymentAtomic({
-    bookingId: parsed.data.bookingId,
-    actorUserId: user.id,
-    isAdmin: user.role === 'ADMIN',
-    method: parsed.data.method,
-    provider: parsed.data.provider,
-  });
-
-  return c.json({ ok: true, data: updated });
+  await requireAuth(c);
+  throw new AppError(
+    503,
+    'PAYMENT_PROVIDER_NOT_CONFIGURED',
+    'Payment confirmation is unavailable until a verified payment-provider integration is configured.'
+  );
 });
 
 customerRoutes.get('/profile', async (c) => {
