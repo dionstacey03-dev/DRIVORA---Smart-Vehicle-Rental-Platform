@@ -12,7 +12,7 @@ export type VehicleStatus = 'AVAILABLE' | 'MAINTENANCE' | 'RETIRED';
 export type BookingStatus = 'PENDING_PAYMENT' | 'CONFIRMED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
 export type DriverOption = 'SELF_DRIVE' | 'WITH_CHAUFFEUR';
 export type PaymentStatus = 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'REFUNDED';
-export type RefundStatus = 'PENDING' | 'PROCESSED' | 'FAILED';
+export type RefundStatus = 'PENDING' | 'PROCESSING' | 'PROCESSED' | 'FAILED';
 export type MaintenanceStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED';
 
 export type InspectionType = 'PICKUP' | 'RETURN';
