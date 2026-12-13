@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiClientError } from '../lib/api.ts';
+import { submitPayHereCheckout } from '../lib/payhereCheckout.ts';
 import { useI18n, type SupportedLanguage } from '../lib/i18n.tsx';
 import {
   formatDateTime,
@@ -590,9 +591,31 @@ export function CustomerPortal({
 
                         <div className="flex flex-wrap gap-2">
                           {bk.status === 'PENDING_PAYMENT' && (
-                            <span className="max-w-[220px] text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-                              Payment integration unavailable · Not confirmed
-                            </span>
+                            <>
+                              <span className="max-w-[220px] text-[11px] leading-4 text-amber-700 dark:text-amber-300">
+                                Awaiting verified PayHere payment
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={async () => {
+                                  if (busyBookingId) return;
+                                  setBusyBookingId(bk.id);
+                                  setError(null);
+                                  try {
+                                    const checkout = await api.createPayHereCheckout(bk.id);
+                                    submitPayHereCheckout(checkout);
+                                  } catch (err) {
+                                    setError(err instanceof ApiClientError ? err.message : 'Unable to start secure PayHere checkout.');
+                                  } finally {
+                                    setBusyBookingId(null);
+                                  }
+                                }}
+                                className="inline-flex min-h-[40px] items-center rounded-lg bg-[#0F5E4D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0A4538] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                {isBusy ? 'Opening PayHere...' : 'Pay with PayHere'}
+                              </button>
+                            </>
                           )}
 
                           <button

@@ -63,6 +63,7 @@ enum PaymentStatus {
 
 enum RefundStatus {
   PENDING
+  PROCESSING
   PROCESSED
   FAILED
 }
