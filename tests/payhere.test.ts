@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   createPayHereCheckoutHash,
   formatPayHereAmount,
@@ -47,7 +48,7 @@ describe('PayHere integration primitives', () => {
       method: 'VISA',
       md5sig: '',
     };
-    const secretHash = require('node:crypto').createHash('md5').update(secret).digest('hex').toUpperCase();
+    const secretHash = crypto.createHash('md5').update(secret).digest('hex').toUpperCase();
     notification.md5sig = require('node:crypto')
       .createHash('md5')
       .update(notification.merchant_id + notification.order_id + notification.payhere_amount +
